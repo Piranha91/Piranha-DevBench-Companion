@@ -1,2 +1,73 @@
-# Piranha-DevBench-Companion
-Third-party skills and automation helpers for Skyrim testing with DevBench and MO2.
+# Piranha's DevBench Companion
+
+Third-party AI skills and automation helpers for Skyrim testing with DevBench and Mod Organizer 2.
+
+**Status: initial bootstrap.** This README defines the project's intended scope. Existing skills and a packaged collection are being assessed for migration; independent installation and runtime support will be documented as they are verified.
+
+## Purpose
+
+This is Piranha's collection of workflows and supporting code for using DevBench. DevBench itself is a separate project and runtime dependency. The Companion complements it with reusable instructions, automation, evidence capture, and test-session management.
+
+The intended users are AI-assisted modders and tool developers who need to operate a running Skyrim and collect useful evidence. The collection should work without a houseCARL fork or a SkyWright checkout. Optional integrations can use those tools when a particular test needs them.
+
+## Intended scope
+
+- Launch Skyrim through MO2 using an explicitly configured game and profile, identify the processes started for the session, and establish readiness.
+- Drive DevBench for console output, runtime inspection, game state changes, and measurements through the supported interfaces.
+- Manage temporary test configurations, save/load or fresh-game setup, teardown, and verified restoration.
+- Control cameras, capture screenshots, and record video with OBS and supporting tools when required.
+- Provide reusable measurement helpers, diagnostics, evidence records, and handling for failed or interrupted trials.
+- Maintain operating knowledge and tests for supported DevBench, MO2, game-runtime, and capture-tool versions.
+- Package reusable AI skills, their reference material, configuration examples, and supporting scripts.
+
+Runtime testing can concern dialogue, combat, animations, scripts, performance, actors, or world changes. Spatial testing is one consumer of the collection.
+
+## Project boundaries
+
+| Project | Responsibility |
+| --- | --- |
+| DevBench | The underlying runtime tools and interfaces used to inspect and control the game. |
+| Piranha's DevBench Companion | How to launch, drive, observe, record, and restore a reproducible test session. |
+| [SkyWright](https://github.com/Piranha91/SkyWright) | Spatial test questions, domain-specific scenarios, assertions, analysis, and conclusions about world/cell compatibility. |
+| [SkySteward](https://github.com/Piranha91/SkySteward) | General mod research, patch discovery, author advice, instance-tracking procedures, and deciding when runtime evidence is useful. |
+| [Upstream houseCARL](https://github.com/Avick3110/houseCARL) | Record and asset inspection and supported patch authoring when a test calls for those capabilities. |
+| A user's Skyrim instance or test lab | Machine configuration, installed mods, saves, local policies, permissions, and the evidence and decisions produced for that instance. |
+
+The Companion owns how a measurement is executed. The caller or specialist owns what it is intended to establish. For example, moving an actor and recording its positions is a reusable operation; deciding whether those observations prove a spatial patch restored a route belongs to the spatial test's owner.
+
+MO2 operations needed to launch and restore test sessions belong here. General mod identity, installation tracking, and advisory workflows belong in SkySteward. Shared readers should have one reusable owner.
+
+## Initial migration sources
+
+The existing collection includes these skills and their supporting resources:
+
+- `devbench-in-game-testing`: the DevBench harness, runtime operations, measurement helpers, and OBS recording support.
+- `devbench-screenshots`: camera and capture workflows and interpretation of the capture/readback contract.
+- `skyrim-autopilot`: MO2 configuration changes, launch, readiness, teardown, and restoration.
+
+OBS support currently lives in the in-game-testing skill and its harness; it is not a separate skill in the packaged collection. The package also carries configuration examples and an optional run-logging adapter. Their exact contents and newer source changes must be reconciled during migration.
+
+The goal is an independently installable collection. The older package's requirement to unpack into a houseCARL checkout is a migration issue to remove.
+
+## Integration and execution principles
+
+- Keep DevBench, Skyrim/SKSE, and MO2 as explicit external dependencies. Declare additional dependencies by feature, such as OBS and ffmpeg for recording.
+- Keep machine paths, credentials, port settings, and capture configuration in user-owned configuration, with portable examples in the repository.
+- Preserve useful diagnostics, explicit failures, session ownership, and cleanup/restoration behavior.
+- A successful helper call is not, by itself, proof that the intended game state or observation was obtained.
+- Distinguish offline tests, live smoke tests, and domain-specific experiments. Document what was actually measured and on which game/runtime versions.
+- Let the operator or calling workflow select the instance and permitted actions. Installing a skill is not authorization to alter a production profile or take over a running game.
+- Keep optional logging and integrations usable without a fork-specific executable, private directory layout, or unpublished sibling checkout.
+
+## Initial migration milestones
+
+1. Compare the packaged skills with their current sources and identify the required scripts, references, examples, tests, and dependencies.
+2. Transfer the reusable collection with source provenance and attribution. Replace checkout-specific paths and private project references with supported configuration and public documentation.
+3. Establish a standalone installation route and run the offline tests from a fresh checkout with houseCARL and SkyWright unavailable.
+4. Document remaining limitations and validate live operation separately in an explicitly selected test environment before claiming runtime support.
+
+Specialist tests and their interpretations remain with the project that owns the question. Personal instance policies and actual run evidence remain outside this public source tree.
+
+## License
+
+See [LICENSE](LICENSE). Migrated material must retain its applicable copyright and attribution notices.
