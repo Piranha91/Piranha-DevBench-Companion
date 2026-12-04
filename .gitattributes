@@ -1,0 +1,2 @@
+# Store text with LF so a checkout on any platform gets the same bytes in the repository.
+* text=auto

@@ -1,0 +1,18 @@
+# Python
+__pycache__/
+*.py[cod]
+
+# Personal configuration: machine paths, ports, credentials, confirmed policies.
+# Portable examples are tracked as *.example.json.
+*.local.json
+*.local.md
+.claude/settings.local.json
+.claude/worktrees/
+
+# Private working material and actual run evidence stay outside the public tree.
+_claude/
+runs/
+evidence/
+recordings/
+selftest-log.jsonl
+video-acquisition*.json

@@ -2,7 +2,22 @@
 
 Third-party AI skills and automation helpers for Skyrim testing with DevBench and Mod Organizer 2.
 
-**Status: initial bootstrap.** This README defines the project's intended scope. Existing skills and a packaged collection are being assessed for migration; independent installation and runtime support will be documented as they are verified.
+**Status: migrated, verified offline only.** The three skills and their harness are here and install without a houseCARL or SkyWright checkout. Their offline tests pass from a standalone copy. The harness in this repository has **not yet been run against a game**: the live procedures it documents were measured with the copy it was migrated from. See [docs/SUPPORT.md](docs/SUPPORT.md) for what was verified on which versions, and [docs/FOLLOW-UP.md](docs/FOLLOW-UP.md) for the live validation and consumer changes still owed.
+
+## Getting started
+
+- **Install:** [docs/INSTALL.md](docs/INSTALL.md). As a Claude Code plugin loaded in place (`claude --plugin-dir <this repository>`), or copied into a skills folder (`python tools/install.py --dest <skills folder>`).
+- **Check:** `python tools/run_offline_tests.py` needs no game and takes a few seconds.
+- **Configure:** [configuration](skills/devbench-in-game-testing/references/configuration.md). Nothing is needed to import the harness; recording needs a machine file kept outside the repository.
+- **Requires:** Windows, Python 3, and for live use Skyrim Special Edition with SKSE, Mod Organizer 2 and [DevBench](https://github.com/alandtse/devbench); OBS Studio and ffmpeg for recording.
+
+| Skill | Use it for |
+| --- | --- |
+| [`devbench-in-game-testing`](skills/devbench-in-game-testing/SKILL.md) | Driving a running game through DevBench, bounded measurement runs, OBS recording. Holds the Python harness (`scripts/dbharness.py`) and its tests. |
+| [`devbench-screenshots`](skills/devbench-screenshots/SKILL.md) | Camera control, capture, and reading what a frame can establish. |
+| [`skyrim-autopilot`](skills/skyrim-autopilot/SKILL.md) | MO2 profile changes, launch, readiness, teardown and restoration. |
+
+Installing a skill selects no game instance and authorizes no launch. Where each part came from is in [NOTICE.md](NOTICE.md) and [docs/MIGRATION-INVENTORY.md](docs/MIGRATION-INVENTORY.md).
 
 ## Purpose
 
@@ -45,9 +60,9 @@ The existing collection includes these skills and their supporting resources:
 - `devbench-screenshots`: camera and capture workflows and interpretation of the capture/readback contract.
 - `skyrim-autopilot`: MO2 configuration changes, launch, readiness, teardown, and restoration.
 
-OBS support currently lives in the in-game-testing skill and its harness; it is not a separate skill in the packaged collection. The package also carries configuration examples and an optional run-logging adapter. Their exact contents and newer source changes must be reconciled during migration.
+OBS support lives in the in-game-testing skill and its harness; it is not a separate skill. Run logging is an optional adapter the harness is pointed at, not a bundled logger; the earlier package's logging platform was left with its owner.
 
-The goal is an independently installable collection. The older package's requirement to unpack into a houseCARL checkout is a migration issue to remove.
+The collection installs independently. The earlier package's requirement to unpack into a houseCARL checkout is gone. What was reconciled, and against which source revisions, is recorded in [docs/MIGRATION-INVENTORY.md](docs/MIGRATION-INVENTORY.md).
 
 ## Integration and execution principles
 
@@ -61,13 +76,13 @@ The goal is an independently installable collection. The older package's require
 
 ## Initial migration milestones
 
-1. Compare the packaged skills with their current sources and identify the required scripts, references, examples, tests, and dependencies.
-2. Transfer the reusable collection with source provenance and attribution. Replace checkout-specific paths and private project references with supported configuration and public documentation.
-3. Establish a standalone installation route and run the offline tests from a fresh checkout with houseCARL and SkyWright unavailable.
-4. Document remaining limitations and validate live operation separately in an explicitly selected test environment before claiming runtime support.
+1. **Done (2026-12-03).** Compare the packaged skills with their current sources and identify the required scripts, references, examples, tests, and dependencies.
+2. **Done (2026-12-03).** Transfer the reusable collection with source provenance and attribution. Replace checkout-specific paths and private project references with supported configuration and public documentation.
+3. **Done (2026-12-03).** Establish a standalone installation route and run the offline tests from a standalone copy with houseCARL and SkyWright unavailable.
+4. **Open.** Limitations are documented; live operation still has to be validated in an explicitly selected test environment before runtime support is claimed. Consumers then move over, and the source copies are retired. The steps are in [docs/FOLLOW-UP.md](docs/FOLLOW-UP.md).
 
 Specialist tests and their interpretations remain with the project that owns the question. Personal instance policies and actual run evidence remain outside this public source tree.
 
 ## License
 
-See [LICENSE](LICENSE). Migrated material must retain its applicable copyright and attribution notices.
+GPL-3.0-only; see [LICENSE](LICENSE). Attribution, provenance and the third-party projects this collection drives are in [NOTICE.md](NOTICE.md). Migrated material must retain its applicable copyright and attribution notices.
