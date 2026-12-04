@@ -1,0 +1,16 @@
+{
+  "video": {
+    "obs_exe": "C:/Program Files/obs-studio/bin/64bit/obs64.exe",
+    "ffmpeg": "C:/path/to/ffmpeg.exe",
+    "user_profile": "Untitled",
+    "user_collection": "Untitled",
+    "canvas": [1920, 1080],
+    "rec_encoder": "x264",
+    "policy": {
+      "record_by_default": true,
+      "retention": "how long a run's recordings are kept, in your own words",
+      "escalation": "what to do when a reading disagrees with expectation",
+      "confirmed_by": "who confirmed this policy, and when"
+    }
+  }
+}

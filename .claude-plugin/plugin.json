@@ -1,0 +1,9 @@
+{
+  "name": "devbench-companion",
+  "displayName": "Piranha's DevBench Companion",
+  "version": "0.1.0",
+  "description": "Third-party skills and a Python harness for launching Skyrim through Mod Organizer 2, driving it through DevBench, capturing screenshots and OBS recordings, and restoring the instance afterwards.",
+  "author": { "name": "Piranha" },
+  "license": "GPL-3.0-only",
+  "keywords": ["skyrim", "devbench", "mod-organizer-2", "testing", "obs"]
+}

@@ -1,0 +1,15 @@
+{
+  "about": "Harness names that code outside this repository is known to call. test_consumer_surface.py fails when one disappears, so a rename is a deliberate, announced change. Underscore-prefixed names are listed because a consumer uses them today; they are candidates for a public name, not an invitation to use more.",
+  "consumers": {
+    "skywright-live-state-switch-check": {
+      "loads": "dbharness.py by explicit file path, hashing the bytes it executes",
+      "names": [
+        "CALL_FAILED", "MO2_EXES", "configure", "failed", "health_check", "loaded", "loaded_plugins", "obs_close",
+        "papyrus", "popup_preflight", "post", "protect_body", "read_at_load", "ret", "runtime_formids",
+        "select_profile", "teardown", "unpause", "video_mark", "video_start", "video_stop", "wait_ready",
+        "_exe_running", "_mod_roots", "_modlist", "_modlist_path", "_pids_of", "_plugin_file", "_profile_dir"
+      ]
+    }
+  },
+  "environment": ["DEVBENCH_PORT", "DEVBENCH_RUNTIME_JSON", "DBH_FFMPEG"]
+}
