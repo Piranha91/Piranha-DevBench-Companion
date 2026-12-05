@@ -39,9 +39,10 @@ exercised by selftest.py in this directory — failure paths included.
 
 Machine settings (OBS and ffmpeg locations, the confirmed recording policy)
 come from the `video` block of the JSON file DBH_CONFIG names; see
-references/configuration.md. Run logging is optional and off unless
-DBH_RUNLOG_PY names an adapter; see references/run-logging-adapter.md.
-Nothing here reads another project's checkout.
+references/configuration.md. Waits are logged through runlog.py beside this
+file unless DBH_RUNLOG_PY names another adapter or says `off`; see
+references/run-logging-adapter.md. Nothing here reads another project's
+checkout.
 
 Session video: the `video (OBS)` section at the end records the whole
 session through OBS Studio over its bundled websocket (video_setup /
@@ -86,13 +87,14 @@ class HarnessError(RuntimeError):
 
 # ------------------------------------------------------------------ run log --
 #
-# Optional, and off unless configured. Every helper below that WAITS on the
-# game, drives an external process, or can take minutes opens a run on a
-# run-logging adapter, so a driver that has gone quiet for four minutes can
+# On by default since 2026-12-04, and never required. Every helper below that
+# WAITS on the game, drives an external process, or can take minutes opens a run
+# on a run-logging adapter, so a driver that has gone quiet for four minutes can
 # still say what it is waiting for and how long it has waited. The adapter is
-# any Python file exposing a `Run` class with the methods used here; DBH_RUNLOG_PY
-# names it. The interface is in references/run-logging-adapter.md. No logger
-# ships with this harness and none is looked for anywhere else.
+# runlog.py beside this file. DBH_RUNLOG_PY names another one (any Python file
+# exposing a `Run` class with the methods used here), or says `off`. The
+# interface is in references/run-logging-adapter.md. Nothing is looked for
+# anywhere else.
 #
 # Three deliberate limits:
 #   * The game and OBS are EXTERNAL and opaque. Their runs are labelled
@@ -103,26 +105,35 @@ class HarnessError(RuntimeError):
 #     Inside a sample loop only a THROTTLED liveness call is made, never one per
 #     poll, and every runlog call is wrapped so a store failure cannot take a
 #     measurement down.
-#   * If no adapter is configured, or the configured one cannot be loaded, every
-#     call here becomes a no-op and the harness behaves exactly as it does
-#     without one. A timing log is never worth a failed experiment.
-#     runlog_status() says which of those happened, so "no timings" is never
-#     mistaken for "logging is on".
-_runlog_state = {"path": None, "loaded": False, "why": "DBH_RUNLOG_PY is not set"}
+#   * If logging is off, or the adapter cannot be loaded, every call here
+#     becomes a no-op and the harness behaves exactly as it does without one. A
+#     timing log is never worth a failed experiment. runlog_status() says which
+#     of those happened, so "no timings" is never mistaken for "logging is on".
+_BUNDLED_RUNLOG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "runlog.py")
+_runlog_state = {"path": None, "loaded": False, "source": None, "why": "not loaded yet"}
 
 
 def _load_runlog():
+    """Load the run-logging adapter and record what happened in _runlog_state.
+    Postcondition: the returned module has a callable `Run`, or None is
+    returned and `why` says in one sentence why logging is off. (The bundled
+    default was verified offline 2026-12-04: a harness wait leaves one record
+    in a temporary store. Not yet exercised against a running game.)"""
     import importlib.util
-    cand = os.environ.get("DBH_RUNLOG_PY")
-    _runlog_state.update(path=cand or None, loaded=False,
-                         why="DBH_RUNLOG_PY is not set")
-    if not cand:
+    cand = (os.environ.get("DBH_RUNLOG_PY") or "").strip()
+    if cand.lower() == "off":
+        _runlog_state.update(path=None, loaded=False, source=None,
+                             why="DBH_RUNLOG_PY is `off`")
         return None
-    if not os.path.isfile(cand):
-        _runlog_state["why"] = "the file DBH_RUNLOG_PY names does not exist"
+    source = "DBH_RUNLOG_PY" if cand else "bundled"
+    path = cand or _BUNDLED_RUNLOG
+    _runlog_state.update(path=path, loaded=False, source=source, why=None)
+    if not os.path.isfile(path):
+        _runlog_state["why"] = ("the file DBH_RUNLOG_PY names does not exist" if cand else
+                                "DBH_RUNLOG_PY is not set and no runlog.py is beside the harness")
         return None
     try:
-        spec = importlib.util.spec_from_file_location("dbharness_runlog_adapter", cand)
+        spec = importlib.util.spec_from_file_location("dbharness_runlog_adapter", path)
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
     except Exception as e:
@@ -139,9 +150,11 @@ _RUNLOG = _load_runlog()
 
 
 def runlog_status():
-    """Whether a run-logging adapter is in use: {"path", "loaded", "why"}.
-    `why` is the reason logging is off, or None when an adapter is loaded.
-    Read at import; an adapter is never required."""
+    """Whether a run-logging adapter is in use: {"path", "loaded", "source",
+    "why"}. `source` is "bundled" (runlog.py beside this file),
+    "DBH_RUNLOG_PY", or None when logging was turned off. `why` is the reason
+    logging is off, or None when an adapter is loaded. Read at import; an
+    adapter is never required."""
     return dict(_runlog_state)
 
 
@@ -460,6 +473,104 @@ def in_any_job(pid=None):
             k32.CloseHandle(wintypes.HANDLE(h))
 
 
+# The lock tool beside this file owns the per-instance lease (idle_lock.py, "instance leases"). It is loaded by
+# path on first use, because a driver may load this module by path too.
+_lock_tool_state = {"tried": False, "mod": None, "why": None}
+
+
+def _lock_tool():
+    """idle_lock.py beside this file, or None with the reason kept in _lock_tool_state["why"]."""
+    st = _lock_tool_state
+    if st["tried"]:
+        return st["mod"]
+    st["tried"] = True
+    import importlib.util
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "idle_lock.py")
+    if not os.path.isfile(path):
+        st["why"] = "no idle_lock.py is beside the harness"
+        return None
+    try:
+        spec = importlib.util.spec_from_file_location("dbharness_idle_lock", path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+    except Exception as e:
+        st["why"] = "idle_lock.py failed to load: %s: %s" % (type(e).__name__, e)
+        return None
+    st["mod"] = mod
+    return mod
+
+
+def _shortcut_target(lnk):
+    """{target, cwd} of a shortcut, read without starting anything. HarnessError when it cannot be read."""
+    q = lnk.replace("'", "''")
+    script = (
+        f"$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{q}'); "
+        "if (-not $s.TargetPath) { throw 'the shortcut has no target' }; "
+        "$cwd=if ($s.WorkingDirectory) { $s.WorkingDirectory } else { Split-Path -Parent $s.TargetPath }; "
+        "@{target=$s.TargetPath; cwd=$cwd} | ConvertTo-Json -Compress")
+    p = subprocess.run(["powershell", "-NoProfile", "-Command", script], capture_output=True, text=True)
+    if p.returncode != 0:
+        raise HarnessError(f"could not read the shortcut {lnk!r}: {(p.stderr or p.stdout).strip()}")
+    try:
+        return json.loads(p.stdout)
+    except ValueError:
+        raise HarnessError(f"could not read the shortcut {lnk!r}: unreadable reply {p.stdout!r}")
+
+
+def lease_instance(instance, purpose="dbharness.launch"):
+    """Take the Mod Organizer instance in the folder `instance` for this process, so that another driver's
+    launch() on the same instance refuses until this one's Mod Organizer has exited and this process has torn
+    down or ended. Returns {instance, token}, or None when the lock tool is not beside the harness (the instance
+    is then not leased, and instance_lease_status() says why).
+
+    Postcondition: the lease file names this process as a running owner; otherwise HarnessError, naming the
+    owner that has it. Cooperative: it stops only a tool that asks (launch() here, or `idle_lock.py lease take`).
+    (Verified offline 2026-12-04 against temporary folders and stand-in processes; not yet exercised around a
+    real Mod Organizer.)"""
+    tool = _lock_tool()
+    if tool is None:
+        return None
+    try:
+        token, why = tool.take_lease(instance, purpose)
+    except OSError as e:
+        raise HarnessError(f"the lease on the instance {instance} could not be taken ({type(e).__name__}: {e}), "
+                           "so nothing was started")
+    if why:
+        raise HarnessError(why[len("refusing: "):] if why.startswith("refusing: ") else why)
+    mine = [o for o in tool.leases() if o.get("instance") and
+            os.path.normcase(os.path.abspath(o["instance"])) == os.path.normcase(os.path.abspath(instance))
+            and any(x["pid"] == os.getpid() and x["running"] for x in o["owners"])]
+    if not mine:
+        raise HarnessError(f"the lease on the instance {instance} does not name this process after it was taken")
+    return {"instance": instance, "token": token}
+
+
+def release_instance(lease=None):
+    """Give up this process's share of a lease from lease_instance(), or of every lease it owns when `lease` is
+    None. Never raises. Returns [{instance, result}]: "released", or "kept" while a Mod Organizer this process
+    started still runs (the lease ends when it exits)."""
+    tool = _lock_tool()
+    if tool is None:
+        return []
+    try:
+        if lease:
+            return [{"instance": lease["instance"], "result": tool.release_lease(lease["instance"], lease["token"])}]
+        return tool.drop_owner()
+    except Exception:
+        return []
+
+
+def instance_lease_status():
+    """{"available", "why", "leases"}: whether launch() can lease an instance here, and every lease on the machine."""
+    tool = _lock_tool()
+    if tool is None:
+        return {"available": False, "why": _lock_tool_state["why"], "leases": []}
+    try:
+        return {"available": True, "why": None, "leases": tool.leases()}
+    except Exception as e:
+        return {"available": True, "why": "the leases could not be listed: %s: %s" % (type(e).__name__, e), "leases": []}
+
+
 def _start_outside_job(lnk):
     """Resolve the shortcut (target, arguments, working directory) and create that process through WMI,
     so its parent is WmiPrvSE rather than this process. Returns {target, args, cwd, rv, pid}.
@@ -508,6 +619,16 @@ def launch(shortcut=None, watch=None):
     checked with IsProcessInJob: one still in a job is terminated by its pid
     and the launch refused.
 
+    When the shortcut starts a Mod Organizer, the instance (the folder that
+    Mod Organizer is in) is leased to this process first: see
+    lease_instance(). A launch on an instance another running driver has
+    leased refuses, starting nothing. The started Mod Organizer is added as
+    an owner, so the lease lasts until it has exited and this process has
+    called teardown() or ended. The returned `instanceLease` is {instance,
+    token, mo2Owner}, or None when the shortcut starts something else or the
+    lock tool is not beside the harness. (Added 2026-12-04; verified offline
+    only, with stand-in processes.)
+
     Refuses, starting nothing, while any ModOrganizer.exe is running, another
     instance's included. MO2 2.5.2 keeps one machine-wide single-process key:
     a second process given a shortcut hands it to the one already running and
@@ -521,29 +642,44 @@ def launch(shortcut=None, watch=None):
         if not lnk:
             raise HarnessError("no launch shortcut: pass one or set DEVBENCH_LAUNCH")
         op.run.input("shortcut", lnk)     # opaque id: the store never carries the path itself
-        made = _start_outside_job(lnk)
-        busy = made.get("busy")
-        if busy:
-            if isinstance(busy, str):
-                busy = [busy]
-            raise HarnessError("a Mod Organizer is already running (" + "; ".join(busy) + "), so nothing was "
-                               "started: MO2 hands a shortcut to the process already running, which starts "
-                               "the game from its own instance and profile. Close it first")
-        pid = made.get("pid")
-        if made.get("rv") != 0 or not pid:
-            raise HarnessError(f"WMI could not start the shortcut's target (Win32_Process.Create "
-                               f"returned {made.get('rv')}); try running the driver from a Terminal tab")
-        job = in_any_job(pid)
-        if job is None:
-            raise HarnessError(f"the started process {pid} exited at once or cannot be inspected; check "
-                               "whether an MO2 is already running for this instance")
-        if job:
-            _terminate(pid)
-            raise HarnessError(f"the started process {pid} is inside a job object, where MO2 cannot "
-                               "start the game, so it was stopped; run the driver from a Terminal tab")
-        w = dict(launch_window(watch), pid=pid)
+        target = (_shortcut_target(lnk).get("target") or "")
+        is_mo2 = os.path.basename(target.replace("\\", "/")).lower() == "modorganizer.exe"
+        lease = lease_instance(os.path.dirname(target)) if is_mo2 else None
+        try:
+            made = _start_outside_job(lnk)
+            busy = made.get("busy")
+            if busy:
+                if isinstance(busy, str):
+                    busy = [busy]
+                raise HarnessError("a Mod Organizer is already running (" + "; ".join(busy) + "), so nothing was "
+                                   "started: MO2 hands a shortcut to the process already running, which starts "
+                                   "the game from its own instance and profile. Close it first")
+            pid = made.get("pid")
+            if made.get("rv") != 0 or not pid:
+                raise HarnessError(f"WMI could not start the shortcut's target (Win32_Process.Create "
+                                   f"returned {made.get('rv')}); try running the driver from a Terminal tab")
+            job = in_any_job(pid)
+            if job is None:
+                raise HarnessError(f"the started process {pid} exited at once or cannot be inspected; check "
+                                   "whether an MO2 is already running for this instance")
+            if job:
+                _terminate(pid)
+                raise HarnessError(f"the started process {pid} is inside a job object, where MO2 cannot "
+                                   "start the game, so it was stopped; run the driver from a Terminal tab")
+        except BaseException:
+            if lease:
+                release_instance(lease)   # nothing of ours is running on the instance
+            raise
+        if lease:
+            try:
+                lease["mo2Owner"] = bool(_lock_tool().lease_add_owner(lease["instance"], lease["token"], pid))
+            except Exception:
+                lease["mo2Owner"] = False
+        w = dict(launch_window(watch), pid=pid, instanceLease=lease)
         if "error" in w:
             op.run.note(w["error"])
+        if lease is None and is_mo2:
+            op.run.note("the instance was not leased: " + str(_lock_tool_state["why"]))
         op.run.tally(ok=1)
         return w
 
@@ -565,8 +701,10 @@ def _terminate(pid):
 def teardown(exe_name="SkyrimSE.exe", limit=120, clean_wait=30):
     """Stop the game: `qqq`, wait up to `clean_wait` s for it to exit by
     itself, then WMI terminate whatever is still listed and POLL until gone.
-    Returns {exited: True, forced, seconds}; `forced` says whether a process
-    had to be terminated.
+    Returns {exited: True, forced, seconds, instanceLeases}; `forced` says
+    whether a process had to be terminated, and `instanceLeases` what became of
+    each instance lease this process owned (see release_instance(); added
+    2026-12-04, verified offline only).
 
     DevBench 1.16.1 hung in DLL teardown after `qqq` (window closed, process
     still listed), and taskkill /F and Stop-Process -Force did NOT remove it;
@@ -596,7 +734,8 @@ def teardown(exe_name="SkyrimSE.exe", limit=120, clean_wait=30):
             op.run.note(f"exited after {time.time() - t0:0.0f}s, "
                         f"{'forced' if left else 'clean'}").tally(ok=1)
             op.__exit__(None, None, None)
-            return {"exited": True, "forced": bool(left), "seconds": round(time.time() - t0, 1)}
+            return {"exited": True, "forced": bool(left), "seconds": round(time.time() - t0, 1),
+                    "instanceLeases": release_instance()}
         op.alive(f"{exe_name} still listed after {time.time() - t0:0.0f}s")
         time.sleep(5)
     err = HarnessError(f"{exe_name} still listed after {limit}s past termination")

@@ -2,13 +2,14 @@
 Run: python -m unittest -v test_standalone_config
 
 Run logging (references/run-logging-adapter.md):
-    no setting                  no adapter, and runlog_status() says DBH_RUNLOG_PY is not set
+    no setting                  the runlog.py beside the harness, and a wait leaves a record in the store;
+                                `off` turns logging off and says so
     a missing file              no adapter, with that reason
     a file without `Run`        no adapter, with that reason
     a file that fails to load   no adapter, with the error; importing the harness is unaffected
     a working adapter           every call an operation makes reaches it; its failures never reach the caller
     a runlog.py four folders up it is NOT loaded (the lookup an in-checkout copy of this harness once did)
-    the old setting name        HOUSECARL_RUNLOG_PY alone loads nothing
+    the old setting name        HOUSECARL_RUNLOG_PY alone is not followed
 
 Machine configuration (references/configuration.md):
     DBH_CONFIG                  its `video` block is read
@@ -54,6 +55,8 @@ class _Env(unittest.TestCase):
         self.tmp = tempfile.mkdtemp(prefix="dbh-standalone-")
         self.addCleanup(shutil.rmtree, self.tmp, True)
         clean = {k: v for k, v in os.environ.items() if k not in OLD_AND_NEW}
+        self.store = os.path.join(self.tmp, "run-store")       # the bundled run log writes here, never a real store
+        clean["DBH_RUNLOG_DIR"] = self.store
         p = patch.dict(os.environ, clean, clear=True)
         p.start()
         self.addCleanup(p.stop)
@@ -70,11 +73,41 @@ class _Env(unittest.TestCase):
 
 
 class RunLogAdapterTests(_Env):
-    def test_no_setting_means_no_adapter_and_says_why(self):
-        self.assertIsNone(db._load_runlog())
+    def history(self):
+        path = os.path.join(self.store, "history.jsonl")
+        if not os.path.isfile(path):
+            return []
+        with open(path, encoding="utf-8") as f:
+            return [json.loads(ln) for ln in f if ln.strip()]
+
+    def test_no_setting_loads_the_run_log_beside_the_harness_and_a_wait_is_recorded(self):
+        db._RUNLOG = db._load_runlog()
         st = db.runlog_status()
-        self.assertEqual((st["loaded"], st["path"]), (False, None))
-        self.assertEqual(st["why"], "DBH_RUNLOG_PY is not set")
+        self.assertEqual((st["loaded"], st["source"], st["why"]), (True, "bundled", None))
+        self.assertEqual(os.path.basename(st["path"]), "runlog.py")
+        self.assertEqual(os.path.dirname(st["path"]), os.path.dirname(os.path.abspath(db.__file__)))
+        with db._op("wait_ready") as op:
+            op.run.note("ready after 3s")
+        with self.assertRaises(db.HarnessError):
+            with db._op("launch"):
+                raise db.HarnessError("no launch shortcut")
+        rows = self.history()
+        self.assertEqual([(r["op"], r["status"], r["outcome"]) for r in rows],
+                         [("dbharness.wait_ready", "Completed", "Ok"), ("dbharness.launch", "Completed", "Refused")])
+        self.assertEqual(rows[0]["stageSource"], "ExternalOpaque")
+        self.assertEqual(rows[1]["error"], "no launch shortcut")
+
+    def test_off_turns_logging_off_and_says_so(self):
+        for word in ("off", "OFF", " Off "):
+            os.environ["DBH_RUNLOG_PY"] = word
+            self.assertIsNone(db._load_runlog())
+            st = db.runlog_status()
+            self.assertEqual((st["loaded"], st["path"], st["source"], st["why"]),
+                             (False, None, None, "DBH_RUNLOG_PY is `off`"))
+        db._RUNLOG = None
+        with db._op("wait_ready") as op:
+            op.run.note("not recorded")
+        self.assertEqual(self.history(), [])
 
     def test_missing_file_is_reported(self):
         os.environ["DBH_RUNLOG_PY"] = os.path.join(self.tmp, "absent.py")
@@ -111,10 +144,13 @@ class RunLogAdapterTests(_Env):
         self.assertEqual(names, ["open", "input", "tally", "liveness", "complete", "open", "refuse"])
         self.assertEqual(rows[-1][1], ["not ready"])
 
-    def test_old_setting_name_loads_nothing(self):
-        os.environ["HOUSECARL_RUNLOG_PY"] = self.write("adapter.py", "class Run:\n    pass\n")
-        self.assertIsNone(db._load_runlog())
-        self.assertEqual(db.runlog_status()["why"], "DBH_RUNLOG_PY is not set")
+    def test_old_setting_name_is_not_followed(self):
+        marker = os.path.join(self.tmp, "old-name-adapter-was-imported")
+        os.environ["HOUSECARL_RUNLOG_PY"] = self.write(
+            "adapter.py", f"open({marker!r}, 'w').close()\nclass Run:\n    pass\n")
+        db._load_runlog()
+        self.assertEqual(db.runlog_status()["source"], "bundled")
+        self.assertFalse(os.path.exists(marker), "the adapter named only by the old setting was imported")
         self.assertEqual(db.renamed_settings(),
                          ["HOUSECARL_RUNLOG_PY is set but this harness reads DBH_RUNLOG_PY; "
                           "set DBH_RUNLOG_PY to use that value here."])
@@ -131,6 +167,7 @@ class RunLogAdapterTests(_Env):
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
         self.assertIsNone(mod._RUNLOG)
+        self.assertEqual(mod.runlog_status()["why"], "DBH_RUNLOG_PY is not set and no runlog.py is beside the harness")
         self.assertFalse(os.path.exists(marker), "the harness imported a runlog.py it was never pointed at")
 
     def test_the_shipped_example_adapter_records_a_refusal_and_a_selftest_style_run(self):
