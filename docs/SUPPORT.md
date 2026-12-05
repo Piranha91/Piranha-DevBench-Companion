@@ -41,14 +41,16 @@ and leases are not read or written. Nothing else outside temporary folders is to
 
 ### The machine lock, the run log and the instance lease (added 2026-12-04)
 
-All three are offline claims only. None has been used for real work from this repository.
+The left column is what the offline tests show. Each part has since had one evening's use on the
+author's machine (2026-12-04); what that showed is in the right column and under the live
+validation heading below.
 
 | Part | What the offline tests show | What they do not show |
 |---|---|---|
-| Lock tool (`idle_lock.py`) | The tests it came with pass after the changes made here: executable-only matching, the queue and its order, the three lanes and `exclusive`, stale slots reclaimed, the small lane's memory cap stopping a real 600 MB child, the queue-time check, disk floors; each with a sabotage arm that turns its test red. New here: heavy programs and exempt paths come from the settings file and an unusable file refuses a hold before it queues; a lock file outside the shared folder is found through its reference | Its use as the machine's lock from this repository. On the author's machine the copy it came from is still the one in use. Seven of its tests are skipped here by design: they need two retired copies of the tool or a caller's own queue-waiting script |
+| Lock tool (`idle_lock.py`) | The tests it came with pass after the changes made here: executable-only matching, the queue and its order, the three lanes and `exclusive`, stale slots reclaimed, the small lane's memory cap stopping a real 600 MB child, the queue-time check, disk floors; each with a sabotage arm that turns its test red. New here: heavy programs and exempt paths come from the settings file and an unusable file refuses a hold before it queues; a lock file outside the shared folder is found through its reference | Long use as a machine's lock. On the author's machine it became the lock in use on 2026-12-04 and has carried three small holds and one game-launch hold, through its own path and through a forwarding stub at the old one. Not seen in real use: a heavy hold, a stop at the memory cap or the maximum, a pause during a wait. Seven of its tests are skipped here by design: they need two retired copies of the tool or a caller's own queue-waiting script |
 | Run log (`runlog.py`) | The checks it came with pass (lifecycle, refusals, the process-tree runner's deadline stops against real child trees, the history line cap, an append that waits for the lock). New here: placement of the store, and `upkeep()` closing a dead writer's snapshot, removing old event files, compacting an oversized history, and running at most once a day | A store that is months old or shared by many processes for a long time. `upkeep()` was exercised on temporary stores only |
-| Harness logging by default | With no setting, a harness wait leaves one record in a temporary store, a refused operation is recorded as a refusal, and `off` records nothing | A wait against a running game logged through this run log. The live validation above logged through another logger named by `DBH_RUNLOG_PY` |
-| Instance lease | `launch()` takes the lease before it starts anything, refuses under another running process's lease naming it, gives the lease back when the start is refused, adds the started process as an owner, and the lease ends when its owners have gone. With the lease step removed, the second driver is not refused (the test's sabotage arm) | Any of it around a real Mod Organizer: the "started process" in every test is a stand-in `python` child. `launch()` makes one more PowerShell call than it did when it was live-validated |
+| Harness logging by default | With no setting, a harness wait leaves one record in a temporary store, a refused operation is recorded as a refusal, and `off` records nothing | Seen once against a running game (2026-12-04, below): `launch`, `wait_ready` and `teardown` each left one record with outcome Ok in the default store. A failed or refused wait against a running game has not been logged this way |
+| Instance lease | `launch()` takes the lease before it starts anything, refuses under another running process's lease naming it, gives the lease back when the start is refused, adds the started process as an owner, and the lease ends when its owners have gone. With the lease step removed, the second driver is not refused (the test's sabotage arm) | Seen once around a real Mod Organizer (2026-12-04, below). Not seen live: `launch()` itself refusing under another driver's lease (the refusal seen was of `idle_lock.py lease take`), a driver that dies while its Mod Organizer runs, two real drivers racing |
 
 Other Python versions and other Windows versions have not been run from this repository. The harness
 uses only the standard library.
@@ -63,8 +65,20 @@ see the next section for Skyrim VR, other game builds and other OBS versions.
 
 **The harness has changed since that validation.** Later on 2026-12-04 `launch()` gained the
 instance lease (one more PowerShell call, to read the shortcut before starting it), `teardown()`
-gained the lease release, and run logging became on by default through the bundled run log. None of
-that has been run against a game. The table below describes the harness as it was that morning.
+gained the lease release, and run logging became on by default through the bundled run log. The
+table below describes the harness as it was that morning; its selftest, capture and recording rows
+were not rerun on the changed harness.
+
+**One launch on the changed harness, 2026-12-04 evening:** the same instance and profile, DevBench
+1.36.0 (the game build was not read again), under a game-launch hold from the installed lock tool.
+`launch()` leased the folder of the Mod Organizer its shortcut starts and added the started Mod
+Organizer as an owner. A second process saw one live lease naming the driver and that Mod
+Organizer, and its `lease take` was refused with exit 3, naming both. `wait_ready` and
+`health_check` passed. `teardown()` reported the lease kept, because the Mod Organizer was still
+running; 11 seconds later it had exited and the lease had no running owner. The lease file stays,
+marked not live, until the next take reclaims it: a take and a release then succeeded and left no
+lease. The selected profile and the profile's files were unchanged afterwards. No screenshot or
+recording was made.
 
 The harness validated then differed from the last live-validated source in four places: the settings names
 (`DBH_CONFIG`, `DBH_RUNLOG_PY`, `DBH_OBS_VERBOSE`), how the optional run-logging adapter is found,

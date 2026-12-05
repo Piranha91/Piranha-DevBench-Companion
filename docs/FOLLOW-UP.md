@@ -180,8 +180,10 @@ the new one's holds at all, and the new one saw the old one's only as processes 
       those names and the slot file's content are unchanged. Its launcher that starts a Mod
       Organizer for a program other than the game should take the instance lease
       (`idle_lock.py lease take`); that is a change in SkyWright.
-- [ ] One live launch through `hold` with a `GAME-LOCK` name from this repository's copy, checking
-      that the lease is taken, names the started Mod Organizer, and is gone after it exits.
+- [x] One live launch through `hold` with a `GAME-LOCK` name from this repository's copy, checking
+      that the lease is taken, names the started Mod Organizer, and is gone after it exits. (Done
+      2026-12-04; what it showed is in [SUPPORT.md](SUPPORT.md). After the exit the lease file
+      remains, marked not live, until the next take; a guard file beside it is also left.)
 - [ ] Sort the callers found on the author's machine into invocations and mentions, and repoint the
       invocations at the installed copy over time. With the stub in place none of them is urgent.
 - [ ] Retire the old copy and its tests once the stub has carried real work.
