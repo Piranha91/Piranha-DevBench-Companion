@@ -23,6 +23,17 @@ Exact instance-specific evidence stays in the project's research corpus; earlier
   instance's MO2 cannot rewrite this instance's files, so `select_profile` and `set_arm` ignore
   it and report it. MO2's `--multiple` switch disables the hand-over, but MO2 documents it as
   unsupported; the harness does not use it.
+- A second session started the test instance's Mod Organizer while a first session held the
+  machine's game-launch lock and was waiting for the machine to be idle before launching a game on
+  that instance (2026-12-04, during live validation). It was not a game launch: the second session
+  ran another program through that Mod Organizer, so the lock did not order the two, and the
+  first session's idle wait started again and lasted until that Mod Organizer closed. Nothing was
+  corrupted, but nothing would have stopped the reverse order either: a
+  program started through an instance while another session's game is running on it. The
+  refusal in `launch()` covers the moment of launch only. Hence the instance lease
+  (`idle_lock.py`, added 2026-12-04): one user of an instance for as long as its Mod Organizer
+  runs. It is cooperative and, as of that date, verified with stand-in processes only; a tool
+  that never asks is not stopped by it.
 - Save loads preserved positions and package anchors despite winning record edits. Cell reload,
   `resetai` and `recycleactor` did not restore the intended fresh-game baseline.
 - Per-axis movement over a drop killed the player before the last coordinate applied. Cross-cell

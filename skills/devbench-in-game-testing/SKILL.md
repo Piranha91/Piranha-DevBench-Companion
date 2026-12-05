@@ -12,6 +12,9 @@ beside this file. Load `skyrim-autopilot`
 for launch/profile/teardown work and `devbench-screenshots` before camera or capture work; the
 three skills are installed together and link to each other's references.
 Machine settings and the optional integrations are in [configuration](references/configuration.md).
+Sessions on one machine take turns through [the machine lock](references/machine-lock.md)
+(`scripts/idle_lock.py`): run a launch under a `GAME-LOCK` hold and a test run under a `SMALL-LOCK`
+or `HEAVY-LOCK` one.
 Use the installed `/api/tools` schema and the linked API reference for call shapes. The skill was
 last checked in depth against DevBench 1.36.0 on SkyrimSE 1.7.104 (2026-11-13); 1.39.0 passed the
 smoke on 2026-11-23. Its new
@@ -72,8 +75,9 @@ Keep thresholds in the experiment, with their justification, rather than hard-co
 Use [harness operations](references/harness-operations.md) and the shared
 `scripts/sessionguard.py` for configurable deadlines, attempt limits, explicit evidence refusal
 and cleanup-step isolation. The experiment supplies the allowance; a new client does not reset it.
-Keep run logging, when an [adapter](references/run-logging-adapter.md) is configured, in the
-entry point and write raw observations before scoring.
+The harness logs its own waits through its [run log](references/run-logging-adapter.md) unless
+that is turned off. Keep a driver's own run logging in the entry point and write raw observations
+before scoring.
 Apply retry limits to the same concrete unmet task, as described in
 [attempt accounting](references/harness-operations.md#attempt-accounting). Unrelated startup,
 camera and capture failures do not share a total launch cap unless the user explicitly requests one.

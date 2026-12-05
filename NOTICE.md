@@ -14,6 +14,12 @@ written by Piranha between 2026-08-31 and 2026-11-27 inside a development fork o
 houseCARL source code is included here. The per-component source revisions are in
 `docs/MIGRATION-INVENTORY.md` of the source repository.
 
+The machine lock (`idle_lock.py`) and its tests were written by Piranha between 2026-10-11 and
+2026-11-27 as a private tool beside that fork and were never published. The run log (`runlog.py`), its
+tests and `heldprocess.py` were written by Piranha and come from
+[SkyWright](https://github.com/Piranha91/SkyWright) as of its commit `0b92a843` (2026-12-02). Both
+were moved here on 2026-12-04 and changed as `docs/MIGRATION-INVENTORY.md` records.
+
 ## Third-party projects this collection describes or drives
 
 None of these is bundled. Each is installed separately and used under its own terms.

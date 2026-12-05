@@ -33,6 +33,8 @@ The intended users are AI-assisted modders and tool developers who need to opera
 - Control cameras, capture screenshots, and record video with OBS and supporting tools when required.
 - Provide reusable measurement helpers, diagnostics, evidence records, and handling for failed or interrupted trials.
 - Maintain operating knowledge and tests for supported DevBench, MO2, game-runtime, and capture-tool versions.
+- Keep sessions on one machine from colliding: a machine lock that makes game launches, heavy jobs and small jobs take turns, and a lease that gives a Mod Organizer instance one user at a time.
+- Record what was run: a run log of the harness's waits and of every job the lock holds.
 - Package reusable AI skills, their reference material, configuration examples, and supporting scripts.
 
 Runtime testing can concern dialogue, combat, animations, scripts, performance, actors, or world changes. Spatial testing is one consumer of the collection.
@@ -60,7 +62,9 @@ The existing collection includes these skills and their supporting resources:
 - `devbench-screenshots`: camera and capture workflows and interpretation of the capture/readback contract.
 - `skyrim-autopilot`: MO2 configuration changes, launch, readiness, teardown, and restoration.
 
-OBS support lives in the in-game-testing skill and its harness; it is not a separate skill. Run logging is an optional adapter the harness is pointed at, not a bundled logger; the earlier package's logging platform was left with its owner.
+OBS support lives in the in-game-testing skill and its harness; it is not a separate skill.
+
+Since 2026-12-04 the collection also owns the machine lock (`idle_lock.py`) and a run log (`runlog.py`), both beside the harness: this project is what launches and manages runs, so it holds the tool that orders them and the record of them. The run log is on by default and can be turned off or replaced. It is this project's own copy with its own store; SkyWright keeps its own run log for its own tools. Where each came from is in [docs/MIGRATION-INVENTORY.md](docs/MIGRATION-INVENTORY.md).
 
 The collection installs independently. The earlier package's requirement to unpack into a houseCARL checkout is gone. What was reconciled, and against which source revisions, is recorded in [docs/MIGRATION-INVENTORY.md](docs/MIGRATION-INVENTORY.md).
 
@@ -79,7 +83,7 @@ The collection installs independently. The earlier package's requirement to unpa
 1. **Done (2026-12-03).** Compare the packaged skills with their current sources and identify the required scripts, references, examples, tests, and dependencies.
 2. **Done (2026-12-03).** Transfer the reusable collection with source provenance and attribution. Replace checkout-specific paths and private project references with supported configuration and public documentation.
 3. **Done (2026-12-03).** Establish a standalone installation route and run the offline tests from a standalone copy with houseCARL and SkyWright unavailable.
-4. **Open.** Limitations are documented; live operation still has to be validated in an explicitly selected test environment before runtime support is claimed. Consumers then move over, and the source copies are retired. The steps are in [docs/FOLLOW-UP.md](docs/FOLLOW-UP.md).
+4. **Open.** Live operation was validated on one configuration on 2026-12-04 ([docs/SUPPORT.md](docs/SUPPORT.md)). Consumers are moving over, the machine lock and run log brought in on 2026-12-04 have not yet replaced the copies in use, and the source copies are not yet retired. The steps are in [docs/FOLLOW-UP.md](docs/FOLLOW-UP.md).
 
 Specialist tests and their interpretations remain with the project that owns the question. Personal instance policies and actual run evidence remain outside this public source tree.
 

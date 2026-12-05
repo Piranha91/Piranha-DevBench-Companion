@@ -6,7 +6,7 @@ Third-party AI skills and a Python harness for operating a running Skyrim throug
 
 | Path | What |
 |---|---|
-| `skills/devbench-in-game-testing/` | The in-game skill, its references, and `scripts/`: `dbharness.py` (DevBench client, MO2 launch and teardown, profile helpers, OBS recording), `sessionguard.py`, `selftest.py`, `test_*.py` |
+| `skills/devbench-in-game-testing/` | The in-game skill, its references, and `scripts/`: `dbharness.py` (DevBench client, MO2 launch and teardown, profile helpers, OBS recording), `idle_lock.py` (the machine lock and instance leases), `runlog.py` (the run log and the job runner the lock uses), `sessionguard.py`, `selftest.py`, `test_*.py` |
 | `skills/devbench-screenshots/` | Camera and capture skill |
 | `skills/skyrim-autopilot/` | MO2 profile changes, launch, readiness, teardown, restoration |
 | `.claude-plugin/plugin.json` | Claude Code plugin manifest; the three skills load from `skills/` |
@@ -21,8 +21,8 @@ Third-party AI skills and a Python harness for operating a running Skyrim throug
 4. **Offline tests and live validation are different claims.** `python tools/run_offline_tests.py` needs no game and is what "tests pass" means here. Anything about a running game, MO2, or OBS is a live claim: say which DevBench, game edition and runtime version it was measured on, or say it is unverified. Keep [docs/SUPPORT.md](docs/SUPPORT.md) current.
 5. **Installing or editing a skill authorizes nothing.** Do not launch Skyrim, start MO2, change a profile, or take over a running game unless the operator has selected the instance and allowed the action in the current task.
 6. **Boundaries.** This repository owns how a session is launched, driven, observed, recorded and restored. Spatial scenarios and their interpretation belong to SkyWright; mod research and installation tracking belong to SkySteward. A helper that decides what a measurement means for one of those domains does not belong here.
-7. **Names other projects call are a contract.** `skills/devbench-in-game-testing/scripts/consumer_surface.json` lists the harness names known consumers use, private ones included; `test_consumer_surface.py` fails when one disappears. Rename through that list, not around it.
-8. **Search a skill's `references/protocol-findings.md` before changing a protocol.** The procedures encode failures that were already paid for.
+7. **Names other projects call are a contract.** `skills/devbench-in-game-testing/scripts/consumer_surface.json` lists the harness names known consumers use, private ones included, and the lock tool's commands, options, file names and exit codes; `test_consumer_surface.py` fails when one disappears. Rename through that list, not around it.8. **Search a skill's `references/protocol-findings.md` before changing a protocol.** The procedures encode failures that were already paid for.
+9. **One queue per machine.** The lock tool's shared folder is fixed per user and is not a setting. Do not add a way to move it: two copies that disagreed would each queue alone. Its tests use `IDLE_LOCK_PRIVATE_HOME` and `IDLE_LOCK_PRIVATE_ROOT`, which nothing else may set.
 
 ## Test
 

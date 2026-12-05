@@ -1,7 +1,8 @@
 # Run-logging adapter
 
-**Class:** LIVING reference. Run logging is optional. With no adapter the harness records no timings
-and behaves the same in every other respect.
+**Class:** LIVING reference. Run logging is on by default since 2026-12-04, through `scripts/runlog.py`
+beside the harness, and is never required: with logging off, or an adapter that cannot be loaded, the
+harness records no timings and behaves the same in every other respect.
 
 ## What it is for
 
@@ -10,21 +11,26 @@ driver has been silent for four minutes, a run log lets it say which wait it is 
 Four harness operations open a run: `wait_ready`, `launch`, `teardown` and `wait_loaded`.
 `selftest.py` opens one for its own tally.
 
-## Turning it on
+## Which adapter is used
 
-Set `DBH_RUNLOG_PY` to the path of a Python file that defines a class `Run`. The file is loaded once,
-when `dbharness` is imported, and nothing else is searched. `dbharness.runlog_status()` returns
-`{"path", "loaded", "why"}`; `why` is the reason logging is off:
+With `DBH_RUNLOG_PY` unset, the harness loads `runlog.py` from its own folder. Its store is
+`%LOCALAPPDATA%\dbharness\runs` unless `DBH_RUNLOG_DIR` or `DBH_DATA_DIR` says otherwise; see
+[configuration](configuration.md). Set `DBH_RUNLOG_PY` to `off` to record nothing, or to the path of a
+Python file that defines a class `Run` to use that instead. The adapter is loaded once, when
+`dbharness` is imported, and nothing else is searched. `dbharness.runlog_status()` returns
+`{"path", "loaded", "source", "why"}`. `source` is `bundled`, `DBH_RUNLOG_PY`, or `None` when logging
+was turned off; `why` is the reason logging is off:
 
 | `why` | Meaning |
 |---|---|
 | `None` | an adapter is loaded |
-| `DBH_RUNLOG_PY is not set` | logging was not asked for |
+| ``DBH_RUNLOG_PY is `off` `` | logging was turned off |
+| `DBH_RUNLOG_PY is not set and no runlog.py is beside the harness` | `dbharness.py` was copied without its folder |
 | `the file DBH_RUNLOG_PY names does not exist` | the path is wrong |
 | `the adapter failed to load: ...` | importing the file raised; the error follows |
 | ``the adapter has no callable `Run` `` | the file is not an adapter |
 
-A configured adapter that cannot be loaded does not stop the harness. Check `runlog_status()` at the
+An adapter that cannot be loaded does not stop the harness. Check `runlog_status()` at the
 start of a run whose timing record matters, and refuse there if it is required.
 
 ## The interface
@@ -56,11 +62,14 @@ Rules the harness keeps, so an adapter need not defend against them:
 
 ## Adapters
 
+- `scripts/runlog.py` is the default. Besides the `Run` class it has `Runner`, which runs a list of
+  jobs as contained process trees with a deadline (the machine lock runs every held job through it),
+  `read_history()`, and `upkeep()`, which bounds the store. Its docstring states where it came from
+  and what was changed.
 - [`examples/runlog_adapter_example.py`](../examples/runlog_adapter_example.py) appends one JSON line
   per call to the file `DBH_RUNLOG_EXAMPLE_FILE` names. It is a working illustration of the interface,
   exercised by the offline tests, not a logging system.
-- A project that already has a run log with this `Run` class points `DBH_RUNLOG_PY` at it. The
-  interface was written against the `runlog.py` of the houseCARL fork this harness came from, and
-  SkyWright's `scripts/runlog.py` defines the same methods (checked by reading both, 2026-12-03; not
-  run against either from this repository). Their stores, estimators and hooks belong to those
-  projects and are not part of this one.
+- A project that has its own run log with this `Run` class can point `DBH_RUNLOG_PY` at it, and the
+  harness's waits then go to that project's store and not this one's. An existing logger was loaded
+  this way in the live validation of 2026-12-04. Another project's store, estimator and hooks belong
+  to that project and are not part of this one.

@@ -5,8 +5,8 @@ settings, one optional JSON file, and what it finds on the machine. `scripts/dbh
 implementation; when this page and the code disagree, the code is right and this page is wrong.
 
 The harness needs no configuration to import or to run its offline tests. It reads no other project's
-checkout, and it writes nothing outside the folders a driver gives it, except the one state file
-named at the end of this page.
+checkout, and it writes nothing outside the folders a driver gives it, except the per-user state
+listed at the end of this page.
 
 ## Settings
 
@@ -20,7 +20,10 @@ named at the end of this page.
 | `DBH_OBS_EXE` | `obs_find` | Path of `obs64.exe` | a running OBS, the registry, Start Menu shortcuts, the default folder, PATH |
 | `DBH_FFMPEG` | `ffmpeg_find` | Path of `ffmpeg.exe` | installed copies and PATH |
 | `DBH_OBS_VERBOSE` | `obs_launch` | `1` adds OBS's `--verbose` flag | off |
-| `DBH_RUNLOG_PY` | import | Path of a [run-logging adapter](run-logging-adapter.md) | no run logging |
+| `DBH_RUNLOG_PY` | import | Path of another [run-logging adapter](run-logging-adapter.md), or `off` | waits are logged through `scripts/runlog.py` |
+| `DBH_RUNLOG_DIR` | `runlog.py` | The run log's store | `DBH_DATA_DIR\runs`, then `%LOCALAPPDATA%\dbharness\runs` |
+| `DBH_DATA_DIR` | `runlog.py` | A folder whose `runs` subfolder is the store | as above |
+| `DBH_SESSION_ID` | `runlog.py` | A label stamped on every run this process records | no label |
 
 `configure(port=, runtime_json=, shot_dir=, recording=)` and `video_configure(...)` in a driver win
 over all of these. The shot directory has no environment setting: pass it to `configure` or per call.
@@ -69,8 +72,15 @@ missing-policy refusal includes it.
 | `DBH_RUNLOG_PY` | `HOUSECARL_RUNLOG_PY` |
 | `DBH_OBS_VERBOSE` | `HOUSECARL_OBS_VERBOSE` |
 
-The earlier harness also looked for `scripts/runlog.py` four folders above itself. This one does not
-look anywhere it was not pointed.
+The earlier harness also looked for `scripts/runlog.py` four folders above itself. This one loads the
+`runlog.py` beside it, or the file `DBH_RUNLOG_PY` names, and looks nowhere else.
+
+## The machine lock's settings
+
+`scripts/idle_lock.py` does not read `DBH_CONFIG` or any other environment setting for its shared
+state. Its queue, its `settings.json` (this machine's heavy programs and exempt executables) and the
+instance leases live in one per-user folder, so that every process on the machine reads the same ones
+whatever its environment. See [the machine lock](machine-lock.md).
 
 ## What the harness finds for itself
 
@@ -86,6 +96,14 @@ look anywhere it was not pointed.
 - `%LOCALAPPDATA%\dbharness\obs-session.json` (the system temp folder when `LOCALAPPDATA` is unset):
   which OBS profile and collection to give back to the user, so a crashed run can still be restored.
   Any copy of this harness on the machine shares it.
+- `%LOCALAPPDATA%\dbharness\runs` (or the folder `DBH_RUNLOG_DIR` or `DBH_DATA_DIR` names): the run
+  log's store. One line per finished harness wait or held job in `history.jsonl`, one event file per
+  run, and a snapshot while a run is active. It records operation names, durations, counts and notes;
+  a path given as an input is stored as an opaque id. It is bounded by its own upkeep (event files 30
+  days, history 8 MiB). `DBH_RUNLOG_PY=off` turns it off.
+- `%LOCALAPPDATA%\dbharness\machine-lock`: the machine lock's queue, pause file, settings and instance
+  leases, written by `idle_lock.py` and by `launch()` and `teardown()` when they lease an instance.
+  See [the machine lock](machine-lock.md). A lease file records the instance folder's path.
 - OBS's own files, only through the documented OBS lifecycle in
   [harness operations](harness-operations.md#obs-recording-lifecycle): the harness's profile and scene
   collection, and `user.ini`, which is restored when OBS exits.

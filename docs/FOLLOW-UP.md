@@ -86,11 +86,10 @@ Do this after part A passes, so a consumer never moves onto an unvalidated copy.
       local tool index, the probes' instance settings) still read it. (2026-12-04: set; a new
       process reads the video policy through it and `renamed_settings()` is `[]`. Sessions already
       running keep their old environment until restarted.)
-- [ ] If run logging is wanted for harness waits, set `DBH_RUNLOG_PY` to the `runlog.py` in use.
-      Without it the harness's waits are no longer logged; nothing else changes. (2026-12-04: not
-      set, so harness waits are unlogged on the author's machine from the install onwards. The
-      operator decided the same day that this project should own the run log; see "Run-log
-      ownership" below.)
+- [x] Run logging for harness waits. (2026-12-04: `DBH_RUNLOG_PY` was left unset. Later that day
+      the harness gained its own run log, on by default, so nothing needs setting once the installed
+      copy is refreshed; until then the installed copy's waits are unlogged. See "The machine lock
+      and the run log" below.)
 - [x] Install the skills (`tools/install.py --dest <personal skills folder>`, or load the plugin) and
       confirm the three skills resolve from there. (2026-12-04: copied into the personal skills
       folder; the offline suite passed against that copy with this checkout's `skills` folder
@@ -138,19 +137,63 @@ unticked until they land on SkyWright's `main`.
 - [ ] `shotplan.py`'s messages name `dbharness.close_doors` and `dbharness.move_within_cell`. They
       stay correct; no change.
 
-## Run-log ownership (operator decision, 2026-12-04; design not started)
+## The machine lock and the run log (operator decision, 2026-12-04)
 
-The operator decided that this project should own the run log, because it is now what manages the
-automation. That reverses the scope sentence in [README.md](../README.md) ("an optional adapter the
-harness is pointed at, not a bundled logger") and the "not migrated, on purpose" row for the logging
-platform in [MIGRATION-INVENTORY.md](MIGRATION-INVENTORY.md). Nothing has been built.
+The operator decided that this project owns the run log and the machine lock, because it is what
+launches and manages runs. What was brought in, from where, and what changed is in
+[MIGRATION-INVENTORY.md](MIGRATION-INVENTORY.md); how to use the lock is in
+[the machine lock](../skills/devbench-in-game-testing/references/machine-lock.md).
 
-- [ ] Decide how far ownership goes: a bundled logger for the harness's own operations only, or
-      the whole platform (store, estimator, the monitored runner other tools use) with the fork and
-      SkyWright as consumers. Two diverged copies of that platform exist today, one in each.
-- [ ] Until then harness waits are unlogged wherever `DBH_RUNLOG_PY` is unset.
-- [ ] Update the README sentence, the inventory row and
-      `skills/devbench-in-game-testing/references/run-logging-adapter.md` with whatever is built.
+**Built and tested offline, 2026-12-04**
+
+- [x] The run log (`runlog.py`), with its own store, setting names and upkeep. The harness logs its
+      waits through it by default; `DBH_RUNLOG_PY` replaces it or turns it off.
+- [x] The lock tool (`idle_lock.py`): heavy programs and exempt executables from its own
+      `settings.json`, one per-user queue folder for every copy on the machine, and a reference so a
+      lock file anywhere is still seen by a check.
+- [x] A per-instance lease. `launch()` takes it when its shortcut starts a Mod Organizer, and
+      `teardown()` gives up the driver's share; other tools ask through `idle_lock.py lease`.
+
+**Not done: the cutover.** Until it is done, the lock tool in use on the author's machine is still
+the private copy beside the fork, and this repository's copy must not be given real work there: the
+two keep their queues in different folders. The old copy does not see the new one's holds at all.
+The new one sees the old one's only as processes named `idle_lock.py hold` (its scan for waiters
+without a ticket), which orders it behind them for a while but takes no account of their slots.
+
+- [ ] Choose a moment when no hold is active on the old tool (`status` on the old copy), and stop
+      new work with its pause file.
+- [ ] Write the machine's `settings.json` in the lock's home: the heavy-program patterns that
+      reproduce the old probe rule, and the exempt Mod Organizer paths from the old source.
+- [ ] Replace the old `idle_lock.py` with a stub that runs this repository's installed copy **in the
+      same process** (`runpy.run_path`), and keep the old file under another name. A stub that
+      started the new tool as a child would be found by the new tool's scan for old-code waiters
+      and given a queue ticket of its own. With the stub, every existing command line keeps working
+      and both paths share one queue.
+- [ ] Reinstall the skills so the installed copy has the lock, the run log and the lease.
+- [ ] Reword the author's standing instructions that name the old path and the old runs folder
+      (the pause file moves with the queue).
+- [ ] SkyWright reads `IDLE_LOCK_SLOT` and `IDLE_LOCK_SLOT_FILE` to tell that a hold admitted it;
+      those names and the slot file's content are unchanged. Its launcher that starts a Mod
+      Organizer for a program other than the game should take the instance lease
+      (`idle_lock.py lease take`); that is a change in SkyWright.
+- [ ] One live launch through `hold` with a `GAME-LOCK` name from this repository's copy, checking
+      that the lease is taken, names the started Mod Organizer, and is gone after it exits.
+- [ ] Sort the callers found on the author's machine into invocations and mentions, and repoint the
+      invocations at the installed copy over time. With the stub in place none of them is urgent.
+- [ ] Retire the old copy and its tests once the stub has carried real work.
+
+**Open questions**
+
+- [ ] The run log here and SkyWright's are now two descendants of one file. A fix made in one does
+      not reach the other. Decide whether SkyWright should ever consume this one, or whether the
+      two stay apart for good. First case, 2026-12-04: a timing race in `test_runlog.py` (the
+      injected failure could arrive before the test had taken a handle on the child) failed one run
+      in five here and was given a pause; SkyWright's copy of the test has the same race.
+- [ ] The whole offline suite went from under a minute to about 12 minutes, nearly all of it the
+      lock tool's queue tests. Consider a quick mode that leaves those out for everyday changes to
+      the harness, with the full run kept for changes to the lock tool or the run log.
+- [ ] The fork's copy of the run log, its C# tool and its run-events standard are untouched and are
+      part C's business.
 
 ## C. Source retirement in the houseCARL fork
 
@@ -199,8 +242,9 @@ Do this last, after parts A and B, in one change so the fork's guards pass.
 - [ ] The render-thread crash at `SkyrimSE.exe+154BC2B` in the self-test's cross-cell arm has now
       been seen twice on DevBench 1.36.0 and is unexplained (in-game skill's protocol findings).
       Deciding whether it is the game, the load order or DevBench needs runs designed for that.
-- [ ] Two sessions that share one MO2 instance are not kept apart by `launch()`: it refuses while a
-      Mod Organizer is already running, but a second session can still start that instance's Mod
-      Organizer while the first one's game is up, and its shortcut then runs under the first one's
-      profile. On the author's machine the shared lock tool is what keeps game launches in turn;
-      a tool run through MO2 that is not a game launch is not covered by it.
+- [ ] Two sessions that share one MO2 instance. `launch()` refuses while a Mod Organizer is already
+      running, and since 2026-12-04 it also leases the instance, so a second driver's `launch()`
+      refuses for as long as the first one's Mod Organizer runs or its process has not torn down.
+      Still open: the lease is cooperative, so a tool that starts that instance's Mod Organizer
+      without asking is not stopped; the profile-editing helpers do not consult it; and it has not
+      been exercised around a real Mod Organizer.

@@ -1,6 +1,7 @@
 # Migration inventory
 
-**Class:** RECORD of the initial migration, 2026-12-03. It says where each component came from, what it
+**Class:** RECORD of the initial migration, 2026-12-03, and of the second one, 2026-12-04 (the machine
+lock and the run log; its own section below). It says where each component came from, what it
 depends on, what tests cover it, where it is now, and what its consumers still have to change. The
 consumer and retirement work is listed step by step in [FOLLOW-UP.md](FOLLOW-UP.md).
 
@@ -52,17 +53,76 @@ commit that touched the component.
 | Configuration example | archive `harness/harness.example.json` | archive only | `skills/devbench-in-game-testing/examples/harness-config.example.json` | — | — | Portable values; a canvas and an encoder that work without one machine's GPU |
 | **New** example adapter | — | — | `skills/devbench-in-game-testing/examples/runlog_adapter_example.py` | Standard library | `test_standalone_config.py` | New, about 60 lines |
 
+## Second migration, 2026-12-04: the machine lock and the run log
+
+The operator decided on 2026-12-04 that this project owns the machine lock and the run log, because it
+is what launches and manages runs. This reverses two rows of the first migration ("the machine lock
+tool" and `scripts/runlog.py` under *Not migrated, on purpose*, both removed from that table) and
+decision 1 below. Everything in this section is in `skills/devbench-in-game-testing/scripts/`.
+
+| Component | Source | Source state | Destination | Depends on | Tests |
+|---|---|---|---|---|---|
+| Lock tool | The author's private tool folder beside the fork: `idle_lock.py`, about 2,000 lines, never tracked anywhere | SHA-256 `02f75227…` as copied | `idle_lock.py` | Standard library; `runlog.py` beside it to run a held job; Windows for the process snapshot, job objects and process start times | `test_idle_lock.py` |
+| Lock tool tests | The same folder: `test_idle_lock.py`, about 2,100 lines | as copied | `test_idle_lock.py` | The tool; starts `python` and `bash` children | themselves, with sabotage arms |
+| Run log | SkyWright `scripts/runlog.py`, about 1,800 lines | SkyWright commit `0b92a843` (2026-12-02); SHA-256 `f71db673…` | `runlog.py` | Standard library; Windows job objects for the process-tree runner | `test_runlog.py`, `test_runlog_store.py` |
+| Run log tests | SkyWright `scripts/test_runlog.py`, `scripts/test_runlog_store.py`, and the helper `scripts/heldprocess.py` | same commit | `test_runlog.py`, `test_runlog_store.py`, `heldprocess.py` | The run log; start `python` children | themselves |
+
+**What each needed from outside itself, and what replaced it.**
+
+| Need | Was | Now |
+|---|---|---|
+| Lock tool: which programs are heavy work | A probe list and a "`<word>probe`" rule imported from a SkyWright file, found through a variable or a sibling checkout | `heavy_programs` patterns in the lock's own `settings.json`; none by default |
+| Lock tool: which programs a game launch waits for | The same imported list | Built in (`GAME_NAMES`): the game, its loaders, Mod Organizer, OBS. This is this project's own domain |
+| Lock tool: executables that never count | Two machine paths in the source | `exempt` in `settings.json` |
+| Lock tool: where the slots and queue are | A `runs` folder beside the tool, so a copy elsewhere would have queued alone | One per-user folder, not configurable |
+| Lock tool: which lock files a check sees | Only those one or two folders under that `runs` folder | Those, and any lock a hold left a reference to |
+| Lock tool: the job runner | `runlog` from the fork's `scripts` folder | `runlog.py` beside it |
+| Run log: store and setting names | SkyWright's per-user store; `SKYWRIGHT_RUNLOG_DIR`, `SKYWRIGHT_DATA_DIR`, `SKYWRIGHT_SESSION_ID` | `%LOCALAPPDATA%\dbharness\runs`; `DBH_RUNLOG_DIR`, `DBH_DATA_DIR`, `DBH_SESSION_ID` |
+| Run log: what bounds the store | A C# library in SkyWright, run when a C# tool finishes | `upkeep()` in the file itself, new here |
+| Run log: refusals guarding two other projects' stores, and notices about their old setting names | Present | Removed: they have no meaning here |
+| Run log: an estimator | None in the Python file; it named a C# one | None; `estimate()` says so |
+
+**The two run-log copies compared** (fork `scripts/runlog.py`, last change `f1e17c33`, 2026-11-05,
+against SkyWright's, 396 lines added and 90 removed going from the first to the second). SkyWright's
+has and the fork's lacks: the 16 KiB history line cap with its two cuts, a history append that waits
+for the lock and is never made without it, a windowless start for child programs, and in the
+process-tree runner a held handle per job member so that "the tree has ended" is read from the
+processes themselves. The fork's has and SkyWright's lacks: an `estimate()` that shells out to the
+fork's own C# command-line tool (`cli_path`). SkyWright's copy was taken because it is the newer and
+the stricter one, and its missing piece needs an executable this collection does not ship.
+
+**Not brought in.** SkyWright's C# run-log library, its estimator and its record-contract tests; the
+fork's `housecarl-runlog`, `RunLog.psm1`, its run-events standard and its coverage manifest. Each stays
+with its project. SkyWright keeps its own run log for its probes and its application, which must run
+without this repository, so the copy here diverges from now on by design.
+
+**Callers of the lock tool found on the author's machine** (files that name it, tracked or not; they
+were counted by name and not read, so mentions and invocations are not separated): about 106 in the
+fork's working tree, nearly all private notes, handoffs and one-off tools; 28 in SkyWright, 13 of them
+tracked (three C# launcher files, two documents, two integration scripts, tests and fixtures); 6 in
+a third project plus a copy of its in-game bench; 1 in a fourth; and the author's global
+instructions. None calls this repository's copy yet: see the cutover steps in
+[FOLLOW-UP.md](FOLLOW-UP.md).
+
+SkyWright's tracked files were then read (2026-12-04). None names the old tool's path. Its launcher and
+its evaluation pipeline take the hold command as a configured prefix
+(`python idle_lock.py hold --lock … --purpose … --max-min … --wait-timeout-min … --min-free-gb …
+--min-disk …`), write and read `idle_lock.log` beside a lock (the `step` of each line, the release
+line), read the two variables a held job is given, and expect exit 3 for a refusal. One test looks
+for the tool in a private folder beside a sibling checkout and skips when it is not there. Those
+parts of the tool are listed in `consumer_surface.json` so that a change to them fails a test here.
+The other projects' callers were not read.
+
 ## Not migrated, on purpose
 
 | Item | Where it is | Why |
 |---|---|---|
-| `scripts/runlog.py` (about 75 KB) | fork, last change `f1e17c33` | A logging platform: store, estimator, hooks. The harness needs a ten-method object, described in the adapter reference. A project that has this file points `DBH_RUNLOG_PY` at it |
-| `standards/HOUSECARL_RUN_EVENTS.md` | fork, last change `48b72f92` | The contract of that platform and of `housecarl-runlog.exe`, which this collection does not ship |
+| `standards/HOUSECARL_RUN_EVENTS.md` | fork, last change `48b72f92` | The contract of the fork's logging platform and of `housecarl-runlog.exe`, which this collection does not ship |
 | `scripts/RunLog.psm1`, `housecarl-runlog`, the run-coverage manifest, the tool index | fork | Fork CI and logging machinery |
 | Archive `README.md` | archive | Its install step is "unzip into a houseCARL checkout", the dependency this migration removes |
 | `shotplan.py` and its build layout | SkyWright | A spatial planning tool; SkyWright's. The skills name it as optional |
 | `visual-test-designer`, `papyrus-reference` skills | fork and upstream houseCARL | Outside the three skills in scope. Named as optional |
-| Follower kit (console batch files for walking a navmesh), the machine lock tool, `harness.local.json` | the author's private working folder | Private or unreferenced by the skills |
+| Follower kit (console batch files for walking a navmesh), `harness.local.json` | the author's private working folder | Private or unreferenced by the skills |
 | Run folders, recordings, session logs | private | Evidence stays outside the public tree |
 
 ## Decisions made in this migration
@@ -70,7 +130,8 @@ commit that touched the component.
 1. **Run logging is an explicit, optional adapter.** `DBH_RUNLOG_PY` names a Python file with a `Run`
    class. Nothing else is searched: the old lookup walked four folders up to `scripts/runlog.py`, which
    in any other install lands in an unrelated folder. `runlog_status()` says whether logging is on and
-   why not.
+   why not. *(Changed 2026-12-04: the harness now loads the `runlog.py` beside it by default;
+   `DBH_RUNLOG_PY` replaces it or turns it off. Still nothing else is searched.)*
 2. **Old setting names are reported, not read.** `HOUSECARL_HARNESS_CONFIG`, `HOUSECARL_RUNLOG_PY` and
    `HOUSECARL_OBS_VERBOSE` became `DBH_CONFIG`, `DBH_RUNLOG_PY` and `DBH_OBS_VERBOSE`. A machine that
    still sets only an old name gets one sentence saying so (`renamed_settings()`, and inside

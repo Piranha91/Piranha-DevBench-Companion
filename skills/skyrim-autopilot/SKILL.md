@@ -48,6 +48,13 @@ leaves MO2 on its dialog: close that MO2 and restore the selected profile before
 a shortcut to the process already running, which starts the game from its own instance
 ([finding](references/protocol-findings.md#profiles-and-fresh-state)). Wait for that MO2 or ask
 its owner; never close one the run did not start.
+**Take turns with other sessions.** Run the driver under the machine lock with a `GAME-LOCK-<what>`
+name, so one game launch happens at a time: see
+[the machine lock](../devbench-in-game-testing/references/machine-lock.md). `launch()` also leases
+the Mod Organizer instance its shortcut starts and refuses when another running driver holds it;
+the result's `instanceLease` says what was taken, and `teardown()` gives up the driver's share. The
+lease is cooperative and, as of 2026-12-04, verified offline only: it does not replace checking
+which Mod Organizer is running.
 **Launches run minimized by default.** `launch()` minimizes the game window as soon as it exists
 (`ShowWindowAsync(SW_MINIMIZE)`, which hands the foreground back to the window below) and returns
 the read-back (`iconic`, `foreground`). Opt out to watch with `launch(watch=True)` or
@@ -89,9 +96,9 @@ combat/damage/detection behaviour is the subject, and log those choices.
 
 Use `sessionguard.py` from the DevBench scripts for a deadline with cleanup reserve, attempt
 accounting, evidence checks and cleanup isolation. Specify budgets per experiment; these helpers
-do not authorize launches. Bound external waits separately and, when the project has a
-[run-logging adapter](../devbench-in-game-testing/references/run-logging-adapter.md), use it in
-the driver. Confirm recording requirements before any dependent measurement.
+do not authorize launches. Bound external waits separately. The harness logs its own waits through
+its [run log](../devbench-in-game-testing/references/run-logging-adapter.md) unless that is turned
+off; a driver can open runs on the same log for its own stages. Confirm recording requirements before any dependent measurement.
 
 Keep one driver/recording owner throughout. A capture, mark or required readiness failure stops
 dependent arms. Inspect outcomes as they land and honor the task's no-progress stop rule.

@@ -79,7 +79,12 @@ Nothing is required to import the harness or run the offline tests. To drive a g
 3. **For recording**, copy `skills/devbench-in-game-testing/examples/harness-config.example.json` to a
    file outside any repository, fill in your OBS and ffmpeg paths, your game's resolution and your
    recording policy, and set `DBH_CONFIG` to its path.
-4. **Run logging is optional** and off by default; `DBH_RUNLOG_PY` turns it on.
+4. **Run logging is on by default**, into `%LOCALAPPDATA%\dbharness\runs`. `DBH_RUNLOG_PY=off` turns it
+   off; `DBH_RUNLOG_DIR` moves the store.
+5. **For the machine lock**, nothing is needed to start. If the machine runs heavy programs that a
+   heavy job should wait for, or a Mod Organizer that should never count, list them in the lock's
+   `settings.json`; see
+   [the machine lock](../skills/devbench-in-game-testing/references/machine-lock.md).
 
 Every setting, its default and what the harness writes on the machine are in
 [`skills/devbench-in-game-testing/references/configuration.md`](../skills/devbench-in-game-testing/references/configuration.md).

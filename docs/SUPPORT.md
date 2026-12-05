@@ -13,20 +13,42 @@
 
 `python tools/run_offline_tests.py` on Windows 11 with CPython 3.15.2:
 
-- 64 unit tests in `test_*.py`: pass.
+- 203 unit tests in `test_*.py`: 196 pass and 7 are skipped by design (six compare against two
+  retired copies of the lock tool, one needs a caller's own queue-waiting script). There were 64
+  before the lock tool, the run log and the instance lease were added that evening. The run takes
+  about 12 minutes and peaks near 700 MB, nearly all of it the lock tool's tests.
 - `selftest.py --offline-only`: 40 checks, 40 pass, 0 fail, 0 skip, from the checkout and from an
   installed copy, with no Mod Organizer or game running. While either is running, the five checks
   that write to a fixture MO2 profile skip themselves and the tally is 35 pass, 5 skip. (The write
   helpers themselves are narrower: they ignore a Mod Organizer that belongs to another portable
   instance.)
-- No file under a houseCARL or SkyWright checkout was opened by the test processes. On 2026-12-03
-  the same held from a copy installed outside any checkout, with this repository's checkout
-  forbidden too (62 tests then; two were added on 2026-12-04 with the launch guard).
+- No file under a houseCARL or SkyWright checkout was opened by the test processes, with the
+  larger suite included. The same held from an installed copy with this repository's `skills`
+  folder forbidden too.
+- **One timing check failed once in five runs of the larger suite**, in the run log's own tests: a
+  check that the test had taken a handle on a child process before the runner stopped it. The
+  runner had stopped the tree correctly; the test's reader polled 20 ms too late. The test now
+  pauses a quarter of a second before it injects the failure, and the run after that change
+  passed. One clean run does not show the race is gone.
 
 Not covered offline: anything that needs a running game, a real MO2 instance, OBS, or ffmpeg. The
 offline selftest reads the machine's process list (to decide the five checks above) and one unit test
-starts and stops a hidden `powershell Start-Sleep` through WMI. Nothing else outside temporary folders
-is touched.
+starts and stops a hidden `powershell Start-Sleep` through WMI. The lock tool's and the run log's
+tests read the process list, start short-lived `python` and `bash` children and stop them, and one
+allocates about 600 MB for a few seconds. The run log's store and the lock's shared folder are
+pointed at temporary folders for the run, so the machine's own run history, lock queue, lock settings
+and leases are not read or written. Nothing else outside temporary folders is touched.
+
+### The machine lock, the run log and the instance lease (added 2026-12-04)
+
+All three are offline claims only. None has been used for real work from this repository.
+
+| Part | What the offline tests show | What they do not show |
+|---|---|---|
+| Lock tool (`idle_lock.py`) | The tests it came with pass after the changes made here: executable-only matching, the queue and its order, the three lanes and `exclusive`, stale slots reclaimed, the small lane's memory cap stopping a real 600 MB child, the queue-time check, disk floors; each with a sabotage arm that turns its test red. New here: heavy programs and exempt paths come from the settings file and an unusable file refuses a hold before it queues; a lock file outside the shared folder is found through its reference | Its use as the machine's lock from this repository. On the author's machine the copy it came from is still the one in use. Seven of its tests are skipped here by design: they need two retired copies of the tool or a caller's own queue-waiting script |
+| Run log (`runlog.py`) | The checks it came with pass (lifecycle, refusals, the process-tree runner's deadline stops against real child trees, the history line cap, an append that waits for the lock). New here: placement of the store, and `upkeep()` closing a dead writer's snapshot, removing old event files, compacting an oversized history, and running at most once a day | A store that is months old or shared by many processes for a long time. `upkeep()` was exercised on temporary stores only |
+| Harness logging by default | With no setting, a harness wait leaves one record in a temporary store, a refused operation is recorded as a refusal, and `off` records nothing | A wait against a running game logged through this run log. The live validation above logged through another logger named by `DBH_RUNLOG_PY` |
+| Instance lease | `launch()` takes the lease before it starts anything, refuses under another running process's lease naming it, gives the lease back when the start is refused, adds the started process as an owner, and the lease ends when its owners have gone. With the lease step removed, the second driver is not refused (the test's sabotage arm) | Any of it around a real Mod Organizer: the "started process" in every test is a stand-in `python` child. `launch()` makes one more PowerShell call than it did when it was live-validated |
 
 Other Python versions and other Windows versions have not been run from this repository. The harness
 uses only the standard library.
@@ -39,7 +61,12 @@ Studio 32.1.1 with obs-websocket 5.7.3, Windows 11, CPython 3.15.2; a 3840x2160 
 `bAlwaysActive=1`, launched minimized by the harness. Nothing else is covered:
 see the next section for Skyrim VR, other game builds and other OBS versions.
 
-The harness here differs from the last live-validated source in four places: the settings names
+**The harness has changed since that validation.** Later on 2026-12-04 `launch()` gained the
+instance lease (one more PowerShell call, to read the shortcut before starting it), `teardown()`
+gained the lease release, and run logging became on by default through the bundled run log. None of
+that has been run against a game. The table below describes the harness as it was that morning.
+
+The harness validated then differed from the last live-validated source in four places: the settings names
 (`DBH_CONFIG`, `DBH_RUNLOG_PY`, `DBH_OBS_VERBOSE`), how the optional run-logging adapter is found,
 how `selftest.py` counts a skipped check, and a refusal in `launch()` while any Mod Organizer is
 running (added 2026-12-04). The steps are in [FOLLOW-UP.md](FOLLOW-UP.md).
@@ -76,9 +103,16 @@ running (added 2026-12-04). The steps are in [FOLLOW-UP.md](FOLLOW-UP.md).
 - **A dead game is noticed slowly in one place.** After that crash `goto_cell` waited through three
   full cell-load timeouts, 8.6 minutes, before failing; see [FOLLOW-UP.md](FOLLOW-UP.md).
 - **A launch needs every Mod Organizer closed**, including one that belongs to another instance.
-  `launch()` refuses otherwise; see the autopilot skill's protocol findings. Two sessions that
-  share one instance still have to take turns: nothing here stops a second one from starting that
-  instance's Mod Organizer while the first one's game is running.
+  `launch()` refuses otherwise; see the autopilot skill's protocol findings.
+- **The instance lease is cooperative and unproven live.** It keeps two drivers that both use
+  `launch()`, or both ask the lock tool, off one instance. A tool that starts that instance's Mod
+  Organizer without asking is not stopped, the profile-editing helpers do not consult it, and a
+  driver made of several short processes holds it only through the Mod Organizer it started.
+- **The machine lock orders only the sessions that call it**, and only those that call the same
+  copy's queue: every copy of `idle_lock.py` from this collection shares one per-user folder, but an
+  older copy kept elsewhere with its own queue folder is a separate queue until it is replaced.
+- **The run log's store grows until its upkeep runs**, which happens when a run finishes and a day
+  has passed since the last upkeep. A machine where no run ever finishes cleanly is not bounded.
 - **Windows only**, and written for the flat SE runtime.
 - **The camera readback prediction tool is not here.** The screenshot skill mentions `shotplan.py`, a
   SkyWright tool that predicts a camera readback per shot. Without it, compute the prediction from the
@@ -92,7 +126,7 @@ running (added 2026-12-04). The steps are in [FOLLOW-UP.md](FOLLOW-UP.md).
 - **One state file is shared machine-wide**: `%LOCALAPPDATA%\dbharness\obs-session.json`. Two copies of
   the harness on one machine (this one and an older in-fork copy) read and write the same file. Give
   OBS one owner at a time.
-- **An adapter that fails to load is silent by default.** Run logging then stays off; call
+- **A run log that fails to load is silent by default.** Run logging then stays off; call
   `runlog_status()` when a run's timing record is required.
 - **The harness is not a package.** Drivers import `dbharness.py` by path from the skill's `scripts`
   folder. There is no versioned API beyond `scripts/consumer_surface.json`.
