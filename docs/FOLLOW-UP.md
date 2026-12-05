@@ -154,23 +154,27 @@ launches and manages runs. What was brought in, from where, and what changed is 
 - [x] A per-instance lease. `launch()` takes it when its shortcut starts a Mod Organizer, and
       `teardown()` gives up the driver's share; other tools ask through `idle_lock.py lease`.
 
-**Not done: the cutover.** Until it is done, the lock tool in use on the author's machine is still
-the private copy beside the fork, and this repository's copy must not be given real work there: the
-two keep their queues in different folders. The old copy does not see the new one's holds at all.
-The new one sees the old one's only as processes named `idle_lock.py hold` (its scan for waiters
-without a ticket), which orders it behind them for a while but takes no account of their slots.
+**The cutover, done on the author's machine 2026-12-04.** The lock tool in use there is now the
+installed copy of this repository's, and the private copy beside the fork is a stub that forwards to
+it. The reason it had to be one move: the old copy kept its queue in another folder and did not see
+the new one's holds at all, and the new one saw the old one's only as processes named
+`idle_lock.py hold` (its scan for waiters without a ticket).
 
-- [ ] Choose a moment when no hold is active on the old tool (`status` on the old copy), and stop
+- [x] Choose a moment when no hold is active on the old tool (`status` on the old copy), and stop
       new work with its pause file.
-- [ ] Write the machine's `settings.json` in the lock's home: the heavy-program patterns that
+- [x] Write the machine's `settings.json` in the lock's home: the heavy-program patterns that
       reproduce the old probe rule, and the exempt Mod Organizer paths from the old source.
-- [ ] Replace the old `idle_lock.py` with a stub that runs this repository's installed copy **in the
+- [x] Replace the old `idle_lock.py` with a stub that runs this repository's installed copy **in the
       same process** (`runpy.run_path`), and keep the old file under another name. A stub that
       started the new tool as a child would be found by the new tool's scan for old-code waiters
       and given a queue ticket of its own. With the stub, every existing command line keeps working
-      and both paths share one queue.
-- [ ] Reinstall the skills so the installed copy has the lock, the run log and the lease.
-- [ ] Reword the author's standing instructions that name the old path and the old runs folder
+      and both paths share one queue. (Checked on Windows 11, Python 3.15.2: two small holds, one
+      through each path, took the two small slots in the new folder; a third through the stub
+      queued behind both and ran when one ended; no old-code ticket appeared; the new pause file
+      was honoured through the stub. No heavy or game hold was part of the check.)
+- [x] Reinstall the skills so the installed copy has the lock, the run log and the lease. From here
+      on a reinstall replaces the machine's lock tool: do it only while nothing holds or waits.
+- [x] Reword the author's standing instructions that name the old path and the old runs folder
       (the pause file moves with the queue).
 - [ ] SkyWright reads `IDLE_LOCK_SLOT` and `IDLE_LOCK_SLOT_FILE` to tell that a hold admitted it;
       those names and the slot file's content are unchanged. Its launcher that starts a Mod
