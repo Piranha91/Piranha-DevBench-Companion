@@ -15,7 +15,10 @@ What runs, each as its own Python process from a scratch working directory:
 
 The harness's own settings (DEVBENCH_*, DBH_*) and the names they had in a houseCARL fork (HOUSECARL_*), together
 with SKYWRIGHT_* and PYTHONPATH, are removed from the children's environment, so a result does not depend on
-this machine's configuration. One test starts a hidden `powershell Start-Sleep` through WMI to check that a
+this machine's configuration. The run log's store (DBH_RUNLOG_DIR) and the lock tool's home
+(IDLE_LOCK_PRIVATE_HOME) are then pointed at scratch folders, so no test reads or writes the machine's own run
+history, lock queue, lock settings or instance leases. The lock tool's and the run log's tests start short-lived
+`python` and `bash` children and stop them; the whole run takes about four minutes. One test starts a hidden `powershell Start-Sleep` through WMI to check that a
 launch leaves the caller's job object; it runs only on Windows inside a job, starts no game, and stops what it
 started.
 
@@ -65,6 +68,9 @@ def child_env(scratch, forbid, report):
     with open(os.path.join(guard_dir, "sitecustomize.py"), "w", encoding="utf-8") as f:
         f.write(GUARD)
     env["PYTHONPATH"] = guard_dir
+    # The run log and the lock tool keep per-user state; the tests get scratch folders for both.
+    env["DBH_RUNLOG_DIR"] = os.path.join(scratch, "run-store")
+    env["IDLE_LOCK_PRIVATE_HOME"] = os.path.join(scratch, "lock-home")
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     env["PYTHONIOENCODING"] = "utf-8"
     if forbid:
