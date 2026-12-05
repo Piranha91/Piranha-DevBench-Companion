@@ -11,5 +11,22 @@
       ]
     }
   },
-  "environment": ["DEVBENCH_PORT", "DEVBENCH_RUNTIME_JSON", "DBH_FFMPEG"]
+  "environment": ["DEVBENCH_PORT", "DEVBENCH_RUNTIME_JSON", "DBH_FFMPEG"],
+  "lock_tool": {
+    "about": "idle_lock.py is called from shell scripts, other projects' tools and operators' written instructions, by command line. What they rely on: the commands and options, the two variables a held job reads, and the file names a person or another tool looks for. Renaming any of these strands a caller that cannot be found by searching this repository.",
+    "commands": ["status", "wait", "hold", "lease"],
+    "options": ["--lock", "--purpose", "--max-min", "--wait-timeout-min", "--slot-wait-min", "--class", "--min-free-gb",
+                "--min-disk", "--max-cpu", "--mem-cap-gb", "--preflight", "--take-first", "--no-wait", "--ready-file",
+                "--release-file", "--own-lock", "--timeout-min", "--text", "--exempt", "--runs-root", "--pause-file",
+                "--checks", "--instance", "--owner-pid", "--token"],
+    "classes": ["heavy", "game", "exclusive", "small"],
+    "environment": ["IDLE_LOCK_SLOT", "IDLE_LOCK_SLOT_FILE"],
+    "file_names": ["HEAVY-SLOT", "GAME-SLOT", "SMALL-SLOT-", "GAME-LOCK", "HEAVY-LOCK", "SMALL-LOCK", "PAUSE-MACHINE",
+                   "HEAVY-QUEUE-", "idle_lock.log", "held-job-", "settings.json"],
+    "log_steps": ["taken", "released", "release_skipped_not_ours", "slot_taken", "slot_released", "slot_wait",
+                  "slot_wait_ended", "slot_inherited", "preflight_refused", "disk_refused"],
+    "exit_codes": {"0": "idle, or the job exited 0", "1": "status: not idle", "2": "wait timed out", "3": "refused",
+                   "124": "the job was stopped at its maximum", "125": "a small job was stopped at its memory cap",
+                   "130": "ended by a signal while queued"}
+  }
 }
