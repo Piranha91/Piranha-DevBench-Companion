@@ -3,7 +3,7 @@
 
     python tools/run_offline_tests.py [--skills DIR] [--forbid-path DIR ...] [--keep]
 
---skills DIR        the folder holding the three skills; default: `skills` beside this tools folder. Pass an
+--skills DIR        the folder holding the skills; default: `skills` beside this tools folder. Pass an
                     installed copy to test that instead of the checkout.
 --forbid-path DIR   fail the run if a Python process of the run opens a file under DIR. Repeatable. Use it to show
                     that the harness does not depend on some other checkout on the machine.
@@ -88,7 +88,7 @@ def main():
 
     scripts = os.path.abspath(os.path.join(args.skills, "devbench-in-game-testing", "scripts"))
     if not os.path.isfile(os.path.join(scripts, "dbharness.py")):
-        sys.exit(f"no harness at {scripts}; pass --skills with the folder that holds the three skills")
+        sys.exit(f"no harness at {scripts}; pass --skills with the folder that holds the skills")
     forbid = [os.path.abspath(p) for p in args.forbid_path]
     for p in forbid:
         if os.path.normcase(scripts).startswith(os.path.normcase(p) + os.sep):

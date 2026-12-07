@@ -2,7 +2,7 @@
 
 Third-party AI skills and automation helpers for Skyrim testing with DevBench and Mod Organizer 2.
 
-**Status: live-validated on one configuration.** The three skills and their harness are here and install without a houseCARL or SkyWright checkout. Their offline tests pass from a standalone copy. On 2026-12-04 this repository's harness launched, drove, recorded and restored a game on one configuration: Skyrim Special Edition 1.7.104, DevBench 1.36.0, Mod Organizer 2.5.2 and OBS 32.1.1 on Windows 11. The instance lease and default run logging were added later that day and have had one live launch, not a full rerun. Other game builds, Skyrim VR and other OBS versions are unverified. See [docs/SUPPORT.md](docs/SUPPORT.md) for what was verified on which versions, and [docs/FOLLOW-UP.md](docs/FOLLOW-UP.md) for the work still owed.
+**Status: live-validated on one configuration.** The skills and their harness are here and install without a houseCARL or SkyWright checkout. Their offline tests pass from a standalone copy. On 2026-12-04 this repository's harness launched, drove, recorded and restored a game on one configuration: Skyrim Special Edition 1.7.104, DevBench 1.36.0, Mod Organizer 2.5.2 and OBS 32.1.1 on Windows 11. The instance lease and default run logging were added later that day and have had one live launch, not a full rerun. Other game builds, Skyrim VR and other OBS versions are unverified. See [docs/SUPPORT.md](docs/SUPPORT.md) for what was verified on which versions, and [docs/FOLLOW-UP.md](docs/FOLLOW-UP.md) for the work still owed.
 
 ## Getting started
 
@@ -16,6 +16,7 @@ Third-party AI skills and automation helpers for Skyrim testing with DevBench an
 | [`devbench-in-game-testing`](skills/devbench-in-game-testing/SKILL.md) | Driving a running game through DevBench, bounded measurement runs, OBS recording. Holds the Python harness (`scripts/dbharness.py`) and its tests. |
 | [`devbench-screenshots`](skills/devbench-screenshots/SKILL.md) | Camera control, capture, and reading what a frame can establish. |
 | [`skyrim-autopilot`](skills/skyrim-autopilot/SKILL.md) | MO2 profile changes, launch, readiness, teardown and restoration. |
+| [`skyrim-benchmarking`](skills/skyrim-benchmarking/SKILL.md) | Comparing frame rate, frame time and GPU or CPU cost between runs, flat or VR: what to hold fixed, measure and verify. |
 
 Installing a skill selects no game instance and authorizes no launch. Where each part came from is in [NOTICE.md](NOTICE.md) and [docs/MIGRATION-INVENTORY.md](docs/MIGRATION-INVENTORY.md).
 

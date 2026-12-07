@@ -1,6 +1,6 @@
 # Installation
 
-The collection is three skills that work together and one Python harness inside the first of them.
+The collection is four skills that work together and one Python harness inside the first of them.
 Installing it needs this repository and Python. It needs no houseCARL, SkyWright or SkySteward
 checkout.
 
@@ -19,8 +19,8 @@ What has been verified on which versions is in [SUPPORT.md](SUPPORT.md).
 
 ## 1. Get the skills where your client reads them
 
-Pick one. Each keeps the three skills side by side, which they need: they link to each other's
-references, and `skyrim-autopilot` and `devbench-screenshots` use the harness in
+Pick one. Each keeps the four skills side by side, which they need: they link to each other's
+references, and `skyrim-autopilot`, `devbench-screenshots` and `skyrim-benchmarking` rely on the harness in
 `devbench-in-game-testing/scripts`.
 
 **A. Claude Code plugin, loaded in place.** Clone the repository and start a session with it:
@@ -30,7 +30,8 @@ claude --plugin-dir <path to this repository>
 ```
 
 The plugin is named `devbench-companion`; its skills are `/devbench-companion:devbench-in-game-testing`,
-`/devbench-companion:devbench-screenshots` and `/devbench-companion:skyrim-autopilot`. This loads for
+`/devbench-companion:devbench-screenshots`, `/devbench-companion:skyrim-autopilot` and
+`/devbench-companion:skyrim-benchmarking`. This loads for
 that session only and changes no settings. `claude plugin validate <path to this repository>` checks the
 manifest and skill files.
 
@@ -42,8 +43,8 @@ python tools/install.py --dest <skills folder>
 ```
 
 `<skills folder>` is `~/.claude/skills` (personal), `<project>/.claude/skills` (one project), or
-wherever your client reads skills. The installer copies the three skill folders with `LICENSE` and
-`NOTICE.md` in each, refuses if one already exists (`--replace` deletes and re-copies those three and
+wherever your client reads skills. The installer copies the four skill folders with `LICENSE` and
+`NOTICE.md` in each, refuses if one already exists (`--replace` deletes and re-copies those four and
 nothing else), and can be previewed with `--dry-run`. The copy is self-contained: the checkout can be
 deleted afterwards.
 

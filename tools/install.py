@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Copy the three skills into a skills folder, so they work without this checkout.
+"""Copy the four skills into a skills folder, so they work without this checkout.
 
     python tools/install.py --dest DIR [--replace] [--dry-run]
 
 DIR is a folder that holds skills, one subfolder each: `~/.claude/skills` for a personal Claude Code install,
-`<project>/.claude/skills` for one project, or any folder another client reads skills from. The three skills are
+`<project>/.claude/skills` for one project, or any folder another client reads skills from. The four skills are
 copied side by side, because they link to each other's references and share one harness; LICENSE and NOTICE.md
 are copied into each so the terms travel with the copy.
 
@@ -19,7 +19,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, ".."))
-SKILLS = ("devbench-in-game-testing", "devbench-screenshots", "skyrim-autopilot")
+SKILLS = ("devbench-in-game-testing", "devbench-screenshots", "skyrim-autopilot", "skyrim-benchmarking")
 NOTICES = ("LICENSE", "NOTICE.md")
 IGNORE = shutil.ignore_patterns("__pycache__", "*.pyc", "selftest-log.jsonl", "*.local.json")
 

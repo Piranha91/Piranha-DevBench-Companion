@@ -1,7 +1,8 @@
-# Benchmarking a running game
+# Benchmarking protocol findings
 
-**Class:** method. What to hold fixed, what to measure and what to verify before two runs are
-compared. It covers the instrument only; what a difference means for a mod list is the reader's.
+**Class:** LIVING evidence guide. Current rules live in `../SKILL.md`; this file is what was
+measured through this repository's harness and what each rule rests on. Search it before
+changing a rule. What published sources say is in [published practice](published-practice.md).
 
 **Basis.** Worked out 2026-12-07 on Skyrim VR with DevBench 1.39.0, run headless through
 OpenComposite Unleashed 5.0.6 on OpenXR-Simulator 1.7.1, comparing two shader mods (Open Shaders
@@ -22,7 +23,7 @@ marked *practice* was applied in every arm and never compared against its altern
   mod offers `inspect kind=shadercache`, wait for it to report idle. Changing which features load
   can invalidate a prebuilt cache, and that arm then compiles while it is being measured.
 - **Nothing else heavy on the machine.** A benchmark is the one job that takes the lock's
-  exclusive class ([the machine lock](machine-lock.md)). A figure taken without it only says
+  exclusive class ([the machine lock](../../devbench-in-game-testing/references/machine-lock.md)). A figure taken without it only says
   other work may have run beside it.
 
 ## Know what paces the frames

@@ -9,7 +9,8 @@ Third-party AI skills and a Python harness for operating a running Skyrim throug
 | `skills/devbench-in-game-testing/` | The in-game skill, its references, and `scripts/`: `dbharness.py` (DevBench client, MO2 launch and teardown, profile helpers, OBS recording), `idle_lock.py` (the machine lock and instance leases), `runlog.py` (the run log and the job runner the lock uses), `sessionguard.py`, `selftest.py`, `test_*.py` |
 | `skills/devbench-screenshots/` | Camera and capture skill |
 | `skills/skyrim-autopilot/` | MO2 profile changes, launch, readiness, teardown, restoration |
-| `.claude-plugin/plugin.json` | Claude Code plugin manifest; the three skills load from `skills/` |
+| `skills/skyrim-benchmarking/` | Performance comparison method, flat and VR; no code of its own |
+| `.claude-plugin/plugin.json` | Claude Code plugin manifest; the skills load from `skills/` |
 | `tools/` | Repository tooling: the offline test runner and the installer |
 | `docs/` | Installation, configuration, support matrix, migration inventory, follow-up work |
 

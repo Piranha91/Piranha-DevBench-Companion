@@ -7,7 +7,8 @@ Copyright (C) 2026 Piranha.
 
 ## Where this material came from
 
-The three skills, the harness (`dbharness.py`, `sessionguard.py`, `selftest.py`) and its tests were
+Three of the skills (`devbench-in-game-testing`, `devbench-screenshots`, `skyrim-autopilot`), the
+harness (`dbharness.py`, `sessionguard.py`, `selftest.py`) and its tests were
 written by Piranha between 2026-08-31 and 2026-11-27 inside a development fork of
 [houseCARL](https://github.com/Avick3110/houseCARL), a GPL-3.0-only project, and were moved here on
 2026-12-03. They were additions of that fork: they were never part of upstream houseCARL, and no
@@ -19,6 +20,10 @@ The machine lock (`idle_lock.py`) and its tests were written by Piranha between 
 tests and `heldprocess.py` were written by Piranha and come from
 [SkyWright](https://github.com/Piranha91/SkyWright) as of its commit `0b92a843` (2026-12-02). Both
 were moved here on 2026-12-04 and changed as `docs/MIGRATION-INVENTORY.md` records.
+
+The `skyrim-benchmarking` skill was written in this repository on 2026-12-07. The published sources
+its rules rest on are listed, with links, in its `references/published-practice.md`; none of their
+text is reproduced.
 
 ## Third-party projects this collection describes or drives
 
