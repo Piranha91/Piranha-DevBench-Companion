@@ -165,6 +165,7 @@ clothed.
 | Endpoints, scenario response shapes, console, inspect, events, extensions | [API reference](references/api.md); installed `/api/tools` wins on schema |
 | Actor placement, walking, packages, dialogue or time skips | [domain protocols](references/domain-protocols.md) |
 | Profile preflight, OBS lifecycle, capture ownership and cleanup | [harness operations](references/harness-operations.md) |
+| Comparing frame rate or GPU cost between runs | [benchmarking](references/benchmarking.md) |
 | Reconsidering a procedure or diagnosing its failure | [protocol findings](references/protocol-findings.md) first |
 
 Pass every Papyrus argument. Since DevBench 1.25 an omitted argument without a known default makes
