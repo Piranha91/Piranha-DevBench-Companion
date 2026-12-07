@@ -2,12 +2,12 @@
 
 Third-party AI skills and automation helpers for Skyrim testing with DevBench and Mod Organizer 2.
 
-**Status: migrated, verified offline only.** The three skills and their harness are here and install without a houseCARL or SkyWright checkout. Their offline tests pass from a standalone copy. The harness in this repository has **not yet been run against a game**: the live procedures it documents were measured with the copy it was migrated from. See [docs/SUPPORT.md](docs/SUPPORT.md) for what was verified on which versions, and [docs/FOLLOW-UP.md](docs/FOLLOW-UP.md) for the live validation and consumer changes still owed.
+**Status: live-validated on one configuration.** The three skills and their harness are here and install without a houseCARL or SkyWright checkout. Their offline tests pass from a standalone copy. On 2026-12-04 this repository's harness launched, drove, recorded and restored a game on one configuration: Skyrim Special Edition 1.7.104, DevBench 1.36.0, Mod Organizer 2.5.2 and OBS 32.1.1 on Windows 11. The instance lease and default run logging were added later that day and have had one live launch, not a full rerun. Other game builds, Skyrim VR and other OBS versions are unverified. See [docs/SUPPORT.md](docs/SUPPORT.md) for what was verified on which versions, and [docs/FOLLOW-UP.md](docs/FOLLOW-UP.md) for the work still owed.
 
 ## Getting started
 
 - **Install:** [docs/INSTALL.md](docs/INSTALL.md). As a Claude Code plugin loaded in place (`claude --plugin-dir <this repository>`), or copied into a skills folder (`python tools/install.py --dest <skills folder>`).
-- **Check:** `python tools/run_offline_tests.py` needs no game and takes a few seconds.
+- **Check:** `python tools/run_offline_tests.py` needs no game and takes about 12 minutes, nearly all of it the machine lock's queue tests.
 - **Configure:** [configuration](skills/devbench-in-game-testing/references/configuration.md). Nothing is needed to import the harness; recording needs a machine file kept outside the repository.
 - **Requires:** Windows, Python 3, and for live use Skyrim Special Edition with SKSE, Mod Organizer 2 and [DevBench](https://github.com/alandtse/devbench); OBS Studio and ffmpeg for recording.
 

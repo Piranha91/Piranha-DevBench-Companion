@@ -18,7 +18,7 @@ with SKYWRIGHT_* and PYTHONPATH, are removed from the children's environment, so
 this machine's configuration. The run log's store (DBH_RUNLOG_DIR) and the lock tool's home
 (IDLE_LOCK_PRIVATE_HOME) are then pointed at scratch folders, so no test reads or writes the machine's own run
 history, lock queue, lock settings or instance leases. The lock tool's and the run log's tests start short-lived
-`python` and `bash` children and stop them; the whole run takes about four minutes. One test starts a hidden `powershell Start-Sleep` through WMI to check that a
+`python` and `bash` children and stop them; the whole run takes about 12 minutes. One test starts a hidden `powershell Start-Sleep` through WMI to check that a
 launch leaves the caller's job object; it runs only on Windows inside a job, starts no game, and stops what it
 started.
 

@@ -56,7 +56,7 @@ links.
 python tools/run_offline_tests.py --skills <skills folder>
 ```
 
-With no `--skills` it tests the checkout. It needs no game and takes a few seconds; what it covers and
+With no `--skills` it tests the checkout. It needs no game and takes about 12 minutes; what it covers and
 what it leaves untouched are in [SUPPORT.md](SUPPORT.md). Add `--forbid-path <folder>` to fail the run
 if anything under that folder is opened.
 
