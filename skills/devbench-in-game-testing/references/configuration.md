@@ -12,10 +12,11 @@ listed at the end of this page.
 
 | Setting | Read by | Meaning | Without it |
 |---|---|---|---|
-| `DEVBENCH_PORT` | `base_url` | DevBench's port | the port in `DEVBENCH_RUNTIME_JSON`, then DevBench's own `%LOCALAPPDATA%\devbench\se\runtime.json` mirror (DevBench 1.18.1+), then 8920 |
+| `DEVBENCH_PORT` | `base_url` | DevBench's port | the port in `DEVBENCH_RUNTIME_JSON`, then DevBench's own `%LOCALAPPDATA%\devbench\se\runtime.json` mirror (DevBench 1.18.1+), then 8920; on the VR runtime the `vr` mirror, then 8921 |
 | `DEVBENCH_RUNTIME_JSON` | `base_url` | Path of the game's `Data/SKSE/Plugins/devbench/runtime.json` | as above |
+| `DEVBENCH_RUNTIME` | `runtime`, and through it `base_url`, `health_check`, `launch`, `teardown` and the window helpers | `se` (flat Special or Anniversary Edition) or `vr` (Skyrim VR); any other value is refused | `se`, with nothing expected of the game that answers |
 | `DEVBENCH_LAUNCH` | `launch` | Path of the MO2 shortcut (`.lnk`) that starts the game | `launch()` needs the shortcut passed, and refuses otherwise |
-| `DEVBENCH_WATCH` | `launch`, `launch_window` | `1` leaves the game window up instead of minimizing it | minimized |
+| `DEVBENCH_WATCH` | `launch`, `launch_window` | `1` leaves the game window up instead of minimizing it; `0` minimizes it | minimized on the flat runtime, left up on VR |
 | `DBH_CONFIG` | `video_configure` | Path of the machine's JSON file, below | the two settings below, then a search |
 | `DBH_OBS_EXE` | `obs_find` | Path of `obs64.exe` | a running OBS, the registry, Start Menu shortcuts, the default folder, PATH |
 | `DBH_FFMPEG` | `ffmpeg_find` | Path of `ffmpeg.exe` | installed copies and PATH |
@@ -25,11 +26,44 @@ listed at the end of this page.
 | `DBH_DATA_DIR` | `runlog.py` | A folder whose `runs` subfolder is the store | as above |
 | `DBH_SESSION_ID` | `runlog.py` | A label stamped on every run this process records | no label |
 
-`configure(port=, runtime_json=, shot_dir=, recording=)` and `video_configure(...)` in a driver win
-over all of these. The shot directory has no environment setting: pass it to `configure` or per call.
+`configure(port=, runtime_json=, shot_dir=, recording=, runtime=)` and `video_configure(...)` in a
+driver win over all of these. The shot directory has no environment setting: pass it to `configure` or per call.
 
-The `se` in the mirror path is DevBench's folder for the flat (SE/AE) runtime. For VR, pass the port
-or the runtime file explicitly; see the support notes in the repository's `docs/SUPPORT.md`.
+## The runtime
+
+DevBench runs in two games that differ in three things the harness has to know: the executable's
+name, the default port, and the folder under `%LOCALAPPDATA%\devbench` that holds the port mirror.
+`configure(runtime="vr")` or `DEVBENCH_RUNTIME=vr` selects Skyrim VR:
+
+| | `se` (default) | `vr` |
+|---|---|---|
+| Executable `teardown()` and the window helpers look for | `SkyrimSE.exe` | `SkyrimVR.exe` |
+| Port mirror folder, then default port | `se`, 8920 | `vr`, 8921 |
+| What `health_check()` expects when not told | nothing, unless the runtime was selected | `SkyrimVR.exe`, `vr: true` |
+| Window after `launch()` | minimized | left up |
+
+An explicit argument (`port=`, `exe_name=`, `expect_exe=`, `watch=`) still wins. The window is left
+up on VR because the minimized launch was measured on the flat game only, and because an overlay
+menu drawn by a mod appears only in the desktop window there. What was measured on VR, and on which
+versions, is in the repository's `docs/SUPPORT.md`.
+
+## A headless SteamVR session
+
+Skyrim VR starts with no headset when SteamVR uses its own null driver. `steamvr_headless_begin()`
+writes the keys for that into SteamVR's settings file and keeps a byte copy of the file first;
+`steamvr_headless_end()` puts the copy back and checks its hash. Both refuse while a SteamVR program
+is running, because SteamVR rewrites the file when it exits. `steamvr_stop()` closes it; closing a
+SteamVR the user started is the operator's decision, like closing a game.
+
+- The file is the one SteamVR's own path registry names
+  (`%LOCALAPPDATA%\openvr\openvrpaths.vrpath`, key `config`). Nothing here configures that location.
+- `render=(width, height)` sets one eye's render target as the null driver recommends it to the
+  game, and `refresh=` the display frequency it reports. SteamVR's own render-resolution setting
+  still multiplies the size. Left out, the driver's own values apply.
+- The order is `steamvr_headless_begin()`, `launch()`, the run, `teardown()`,
+  `steamvr_headless_end()`. SteamVR starts with the game and exits a few seconds after it.
+- A session that was never ended stays recorded in the state file below, and a later process can
+  end it. `steamvr_headless_status()` reads it.
 
 ## The machine file
 
@@ -104,6 +138,11 @@ whatever its environment. See [the machine lock](machine-lock.md).
 - `%LOCALAPPDATA%\dbharness\machine-lock`: the machine lock's queue, pause file, settings and instance
   leases, written by `idle_lock.py` and by `launch()` and `teardown()` when they lease an instance.
   See [the machine lock](machine-lock.md). A lease file records the instance folder's path.
+- `%LOCALAPPDATA%\dbharness\steamvr-session.json` and `steamvr-session.vrsettings` beside it, only
+  between `steamvr_headless_begin()` and `steamvr_headless_end()`: where SteamVR's settings file is,
+  its hash, and the byte copy to put back.
+- SteamVR's settings file, only through those two calls: changed by the first and restored, byte
+  for byte, by the second.
 - OBS's own files, only through the documented OBS lifecycle in
   [harness operations](harness-operations.md#obs-recording-lifecycle): the harness's profile and scene
   collection, and `user.ini`, which is restored when OBS exits.

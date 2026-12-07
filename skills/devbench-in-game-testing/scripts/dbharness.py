@@ -26,6 +26,9 @@ before anyone decides whether to look at it.
 Connection: set DEVBENCH_PORT, or DEVBENCH_RUNTIME_JSON to the game's
 Data/SKSE/Plugins/devbench/runtime.json, or call configure(). Otherwise the
 %LOCALAPPDATA%/devbench/se/runtime.json mirror (DevBench 1.18.1+), else 8920.
+For Skyrim VR, configure(runtime="vr") or DEVBENCH_RUNTIME=vr switches the
+mirror folder to `vr`, the default port to 8921 and the game's executable to
+SkyrimVR.exe; the `headless VR` section runs it on SteamVR's null driver.
 
 Extending this module: nothing goes in without a postcondition and a dated
 note of what it was verified against. An unverified helper in a shared module
@@ -215,14 +218,59 @@ class _op:
 
 # ------------------------------------------------------------ configuration --
 
-_cfg = {"base": None, "shot_dir": None, "recording": "dbharness"}
+_cfg = {"base": None, "shot_dir": None, "recording": "dbharness", "runtime": None}
+
+# What differs between DevBench's two runtimes: the game's executable, DevBench's default port, and the
+# folder under %LOCALAPPDATA%\devbench that holds its runtime.json mirror. (The `vr` row was read off a
+# running Skyrim VR 1.4.15 with DevBench 1.39.0, 2026-12-07.)
+RUNTIMES = {
+    "se": {"exe": "SkyrimSE.exe", "port": 8920, "mirror": "se", "vr": False},
+    "vr": {"exe": "SkyrimVR.exe", "port": 8921, "mirror": "vr", "vr": True},
+}
 
 
-def configure(port=None, runtime_json=None, shot_dir=None, recording=None):
+def _runtime_name(name):
+    key = str(name).strip().lower()
+    if key not in RUNTIMES:
+        raise HarnessError(f"unknown runtime {name!r}: expected one of {sorted(RUNTIMES)}")
+    return key
+
+
+def runtime_selected():
+    """The runtime a driver chose, by configure(runtime=) or DEVBENCH_RUNTIME, or None when it chose none."""
+    if _cfg.get("runtime"):
+        return _cfg["runtime"]
+    env = (os.environ.get("DEVBENCH_RUNTIME") or "").strip()
+    return _runtime_name(env) if env else None
+
+
+def runtime():
+    """`se` (flat Special or Anniversary Edition, the default) or `vr`."""
+    return runtime_selected() or "se"
+
+
+def game_exe():
+    """The executable name of the selected runtime's game."""
+    return RUNTIMES[runtime()]["exe"]
+
+
+def configure(port=None, runtime_json=None, shot_dir=None, recording=None, runtime=None):
     """Point the module at a DevBench server and (optionally) a directory for
     failure screenshots. Environment fallbacks for the server: DEVBENCH_PORT,
     DEVBENCH_RUNTIME_JSON. The shot directory has no environment fallback:
-    pass it here or per call."""
+    pass it here or per call.
+
+    `runtime` ("se" or "vr"; DEVBENCH_RUNTIME is its environment fallback) says
+    which game this driver means. It sets the mirror folder and default port
+    base_url() falls back to, the executable teardown() and the window helpers
+    look for, what health_check() expects, and whether launch() minimizes the
+    window. An unknown name is refused. (Added 2026-12-07 and used that day
+    for three launches of Skyrim VR 1.4.15 with DevBench 1.39.0: the port came
+    from the `vr` mirror, health_check() and teardown() needed no arguments,
+    and the window stayed up.)"""
+    if runtime is not None:
+        _cfg["runtime"] = _runtime_name(runtime)
+        _cfg["base"] = None             # resolved again, against this runtime's mirror and port
     if port:
         _cfg["base"] = f"http://127.0.0.1:{int(port)}"
     elif runtime_json:
@@ -242,18 +290,19 @@ def base_url():
     if not port:
         rj = os.environ.get("DEVBENCH_RUNTIME_JSON")
         if not rj and os.environ.get("LOCALAPPDATA"):
-            # DevBench 1.18.1+ mirrors runtime.json to %LOCALAPPDATA%\devbench\se\,
-            # which Mod Organizer's VFS does not redirect into overwrite/. It is
-            # the LAST server's port until a new server rewrites it, so
-            # wait_ready() re-reads it while the connection is refused.
-            rj = os.path.join(os.environ["LOCALAPPDATA"], "devbench", "se", "runtime.json")
+            # DevBench 1.18.1+ mirrors runtime.json to %LOCALAPPDATA%\devbench\se\
+            # (`vr` for Skyrim VR), which Mod Organizer's VFS does not redirect into
+            # overwrite/. It is the LAST server's port until a new server rewrites
+            # it, so wait_ready() re-reads it while the connection is refused.
+            rj = os.path.join(os.environ["LOCALAPPDATA"], "devbench",
+                              RUNTIMES[runtime()]["mirror"], "runtime.json")
             _cfg["base_from_mirror"] = True
         if rj and os.path.exists(rj):
             try:
                 port = json.load(open(rj)).get("port")
             except Exception:
                 port = None
-    _cfg["base"] = f"http://127.0.0.1:{port or 8920}"
+    _cfg["base"] = f"http://127.0.0.1:{port or RUNTIMES[runtime()]['port']}"
     return _cfg["base"]
 
 
@@ -372,7 +421,16 @@ def health_check(expect_exe=None, expect_vr=None, log=None):
     down. `state` is a main-thread read, so it is only attempted once the game
     reports `dataLoaded` (the main menu) or later; before that, and on any
     failed read, the value is an explicit {CALL-FAILED: why}, never a bare
-    None. (Version read verified on 1.16.1, 2026-09-05; selftest asserts it.)"""
+    None. (Version read verified on 1.16.1, 2026-09-05; selftest asserts it.)
+
+    A driver that selected a runtime (configure(runtime=) or DEVBENCH_RUNTIME)
+    gets that runtime's executable and `vr` flag as the expectations it did
+    not pass, so a VR driver that reaches a flat game's server is refused
+    without having to say so twice. (Added 2026-12-07.)"""
+    chosen = runtime_selected()
+    if chosen:
+        expect_exe = expect_exe or RUNTIMES[chosen]["exe"]
+        expect_vr = RUNTIMES[chosen]["vr"] if expect_vr is None else expect_vr
     h = health()
     if not h.get("ok"):
         raise HarnessError(f"DevBench health not ok: {h}")
@@ -432,10 +490,15 @@ def wait_ready(limit=300, poll=5):
 
 
 def watching(watch=None):
-    """Whether a launch leaves the game window up: `watch` when given, else DEVBENCH_WATCH=1/true/yes."""
+    """Whether a launch leaves the game window up: `watch` when given, else DEVBENCH_WATCH=1/true/yes.
+    With neither, the window stays up on the VR runtime: the minimized launch was measured on the flat
+    game only, and on VR the desktop window is the only place an overlay menu is drawn."""
     if watch is not None:
         return bool(watch)
-    return os.environ.get("DEVBENCH_WATCH", "").strip().lower() in ("1", "true", "yes")
+    env = os.environ.get("DEVBENCH_WATCH", "").strip().lower()
+    if env:
+        return env in ("1", "true", "yes")
+    return runtime() == "vr"
 
 
 def launch_window(watch=None):
@@ -698,9 +761,10 @@ def _terminate(pid):
                    capture_output=True)
 
 
-def teardown(exe_name="SkyrimSE.exe", limit=120, clean_wait=30):
+def teardown(exe_name=None, limit=120, clean_wait=30):
     """Stop the game: `qqq`, wait up to `clean_wait` s for it to exit by
     itself, then WMI terminate whatever is still listed and POLL until gone.
+    `exe_name` defaults to the selected runtime's game (game_exe()).
     Returns {exited: True, forced, seconds, instanceLeases}; `forced` says
     whether a process had to be terminated, and `instanceLeases` what became of
     each instance lease this process owned (see release_instance(); added
@@ -716,6 +780,7 @@ def teardown(exe_name="SkyrimSE.exe", limit=120, clean_wait=30):
     # Not a `with`: teardown has several return paths and wrapping the body would
     # re-indent a function whose exact sequence is load-bearing, so the run is
     # opened and closed by hand on each of them instead.
+    exe_name = exe_name or game_exe()
     op = _op("teardown")
     op.__enter__()
     op.run.stage("quit", "asking the game to quit, then terminating")
@@ -741,6 +806,241 @@ def teardown(exe_name="SkyrimSE.exe", limit=120, clean_wait=30):
     err = HarnessError(f"{exe_name} still listed after {limit}s past termination")
     op.__exit__(HarnessError, err, None)
     raise err
+
+
+# ------------------------------------------------------------- headless VR --
+#
+# Skyrim VR starts with no headset when SteamVR is told to use its own null driver. That means editing
+# SteamVR's settings file, which is the user's: steamvr_headless_begin() keeps a byte copy and a state file
+# first, and steamvr_headless_end() puts the copy back and checks it. The state file is on disk so that a
+# later process can end a session whose driver died.
+#
+# Measured 2026-12-07 on SteamVR 2.19.6, Skyrim VR 1.4.15, DevBench 1.39.0, Windows 11:
+#   * SteamVR reads and rewrites <config>\steamvr.vrsettings, where <config> is the folder that
+#     %LOCALAPPDATA%\openvr\openvrpaths.vrpath names. A steamvr.vrsettings under Steam's own config folder
+#     can exist and is not read.
+#   * SteamVR writes the file when it exits, so the file is changed and restored only while SteamVR is closed.
+#   * With the status window allowed to start (startMonitorFromAppLaunch), SteamVR started Room Setup for
+#     the null headset, Room Setup became the scene application and SteamVR told the game to quit.
+#   * The game starts SteamVR itself and SteamVR exits by itself a few seconds after the game does.
+#   * The null driver's own render target is 1512x1680 for one eye at 90 Hz. With driver_null.renderWidth and
+#     renderHeight set, the game rendered and captured exactly that size (4028x3380 was tried), and SteamVR's
+#     log named it as the recommended size for the application.
+#   * The frame rate was 60 on a 60 Hz desktop monitor with displayFrequency at 90 and at 72: the reported
+#     frequency did not pace the game. A frame-rate figure from a headless session is the monitor's.
+#   * In one of three sessions SteamVR's compositor ended with an access violation four seconds into a cell
+#     load. The game went on at about 5 frames a second and exited when a recording was stopped. It did not
+#     happen again on the same steps; steamvr_running() says whether vrcompositor.exe is still there.
+
+STEAMVR_EXES = ("vrmonitor.exe", "vrserver.exe", "vrcompositor.exe", "vrdashboard.exe", "vrwebhelper.exe",
+                "vrstartup.exe")
+STEAMVR_HEADLESS = {
+    "driver_null": {"enable": True},
+    "steamvr": {"forcedDriver": "null", "activateMultipleDrivers": True, "enableHomeApp": False,
+                "startMonitorFromAppLaunch": False, "startDashboardFromAppLaunch": False,
+                "startOverlayAppsFromDashboard": False},
+}
+
+
+def _steamvr_state_path():
+    return os.path.join(os.environ.get("LOCALAPPDATA") or tempfile.gettempdir(), "dbharness", "steamvr-session.json")
+
+
+def _sha256_file(path):
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
+def steamvr_paths():
+    r"""{registry, config, settings, log, runtime} as SteamVR's own path registry states them
+    (%LOCALAPPDATA%\openvr\openvrpaths.vrpath). HarnessError when the registry is absent or names no config
+    folder: SteamVR is then not installed for this user, or has never run."""
+    reg = os.path.join(os.environ.get("LOCALAPPDATA") or "", "openvr", "openvrpaths.vrpath")
+    try:
+        with open(reg, encoding="utf-8") as f:
+            d = json.load(f)
+    except (OSError, ValueError) as e:
+        raise HarnessError(f"SteamVR's path registry could not be read ({reg}): {type(e).__name__}: {e}")
+
+    def first(key):
+        v = d.get(key)
+        return v[0] if isinstance(v, list) and v and isinstance(v[0], str) else None
+    config = first("config")
+    if not config:
+        raise HarnessError(f"SteamVR's path registry names no config folder ({reg})")
+    return {"registry": reg, "config": config, "settings": os.path.join(config, "steamvr.vrsettings"),
+            "log": first("log"), "runtime": first("runtime")}
+
+
+def steamvr_running():
+    """{executable name: [pid, ...]} for the SteamVR programs that are running; {} when none is."""
+    return {n: p for n, p in ((n, _pids_of(n)) for n in STEAMVR_EXES) if p}
+
+
+def steamvr_stop(limit=45, force=True):
+    """Close SteamVR: ask its status window to close, wait up to `limit` s, then (with `force`) end what is
+    left by pid. Closing a SteamVR the user started is the operator's decision, like closing a game.
+    Postcondition: no SteamVR program is running, else HarnessError. Returns {wasRunning, forced, seconds}.
+    (Offline only. The same sequence in a run script closed a running SteamVR on 2026-12-07; this function
+    has not met one.)"""
+    before = steamvr_running()
+    if not before:
+        return {"wasRunning": False, "forced": [], "seconds": 0.0}
+    t0 = time.time()
+    subprocess.run(["taskkill", "/IM", "vrmonitor.exe"], capture_output=True, text=True)   # WM_CLOSE, not /F
+    while time.time() - t0 < limit and steamvr_running():
+        time.sleep(2)
+    forced = []
+    if force:
+        for name, pids in steamvr_running().items():
+            for pid in pids:
+                _terminate(pid)
+                forced.append(f"{name}:{pid}")
+        t1 = time.time()
+        while forced and steamvr_running() and time.time() - t1 < 20:
+            time.sleep(2)
+    left = steamvr_running()
+    if left:
+        raise HarnessError(f"SteamVR is still running after {time.time() - t0:0.0f}s: {left}")
+    return {"wasRunning": True, "forced": forced, "seconds": round(time.time() - t0, 1)}
+
+
+def steamvr_headless_status():
+    """The headless session a begin() left open, as its state file records it, or None."""
+    try:
+        with open(_steamvr_state_path(), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def steamvr_headless_begin(render=None, refresh=None, settings=None):
+    """Point SteamVR at its null driver so that Skyrim VR starts with no headset, keeping the user's
+    settings file to put back. Follow with launch(); end with teardown(), then steamvr_headless_end().
+
+    `render` is (width, height) of ONE eye's render target as the null driver recommends it to the game
+    (SteamVR's own render-resolution setting still multiplies it); None leaves the driver's own value.
+    `refresh` is the display frequency in Hz the null driver reports. `settings` is {section: {key: value}}
+    merged last, for a driver that needs another key.
+
+    Refuses, changing nothing: while a SteamVR program is running (it rewrites the file when it exits; see
+    steamvr_stop()), while an earlier headless session is still open (steamvr_headless_end() first), and
+    when the settings file is missing or is not JSON.
+
+    Postcondition: the settings file, read back, carries every key that was asked for, and the copy that
+    end() restores has the hash of the file as it was. Otherwise HarnessError; when the write itself went
+    wrong the copy has already been put back. Returns {settings, sha256, applied}.
+    (Keys and order measured 2026-12-07 on SteamVR 2.19.6: see the notes above. Used that day for three
+    launches, one with render=(4028, 3380) and refresh=72. The refusals are verified offline only.)"""
+    open_session = steamvr_headless_status()
+    if open_session:
+        raise HarnessError("a headless SteamVR session from %s is still open: call steamvr_headless_end() "
+                           "to put the user's settings back first" % open_session.get("began"))
+    running = steamvr_running()
+    if running:
+        raise HarnessError(f"SteamVR is running ({running}), so its settings were not changed: it rewrites "
+                           "the file when it exits. Close it first (steamvr_stop())")
+    path = steamvr_paths()["settings"]
+    try:
+        with open(path, "rb") as f:
+            original = f.read()
+        data = json.loads(original.decode("utf-8-sig"))
+    except (OSError, ValueError) as e:
+        raise HarnessError(f"SteamVR's settings file could not be read ({path}): {type(e).__name__}: {e}")
+    if not isinstance(data, dict):
+        raise HarnessError(f"SteamVR's settings file is not a JSON object ({path})")
+
+    want = {k: dict(v) for k, v in STEAMVR_HEADLESS.items()}
+    if render:
+        w, h = int(render[0]), int(render[1])
+        if not (64 <= w <= 16384 and 64 <= h <= 16384):
+            raise HarnessError(f"render size {render!r} is outside 64..16384 per side")
+        want["driver_null"].update(renderWidth=w, renderHeight=h)
+    if refresh:
+        hz = float(refresh)
+        if not 1 <= hz <= 1000:
+            raise HarnessError(f"refresh {refresh!r} Hz is outside 1..1000")
+        want["driver_null"].update(displayFrequency=hz, secondsFromVsyncToPhotons=round(1.0 / hz, 8))
+    for section, keys in (settings or {}).items():
+        want.setdefault(section, {}).update(keys)
+
+    state_path = _steamvr_state_path()
+    backup = state_path[:-len(".json")] + ".vrsettings"
+    os.makedirs(os.path.dirname(state_path), exist_ok=True)
+    with open(backup, "wb") as f:
+        f.write(original)
+    sha = hashlib.sha256(original).hexdigest()
+    if _sha256_file(backup) != sha:
+        raise HarnessError(f"the copy of SteamVR's settings ({backup}) does not match the file, so nothing was changed")
+    state = {"settings": path, "backup": backup, "sha256": sha, "pid": os.getpid(),
+             "began": time.strftime("%Y-%m-%d %H:%M:%S"), "applied": want}
+    tmp = state_path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(state, f, indent=1)
+    os.replace(tmp, state_path)
+
+    for section, keys in want.items():
+        if not isinstance(data.get(section), dict):
+            data[section] = {}
+        data[section].update(keys)
+    try:
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=3)
+        with open(path, encoding="utf-8") as f:
+            back = json.load(f)
+        missing = [f"{s}.{k}" for s, keys in want.items() for k, v in keys.items()
+                   if (back.get(s) or {}).get(k) != v]
+        if missing:
+            raise HarnessError(f"SteamVR's settings file does not carry {missing} after the write")
+    except (OSError, ValueError, HarnessError) as e:
+        try:
+            steamvr_headless_end(limit=0)
+        except HarnessError as e2:
+            raise HarnessError(f"headless settings were not applied ({e}) and the restore failed too: {e2}")
+        raise HarnessError(f"headless settings were not applied, and the user's file is back as it was: {e}")
+    return {"settings": path, "sha256": sha, "applied": want}
+
+
+def steamvr_headless_end(limit=60):
+    """Put back the settings file steamvr_headless_begin() kept. Waits up to `limit` s for SteamVR to exit
+    by itself (it does, a few seconds after the game), and refuses while it is still running: SteamVR
+    writes the file on exit, which would undo the restore. The session then stays open; steamvr_stop() and
+    call again.
+
+    Postcondition: the settings file has the hash recorded at begin(), checked again after 3 s. Then the
+    state file and the copy are removed. Returns {restored: True, settings, seconds}, or {restored: False,
+    why} when no session is open. HarnessError otherwise, and the copy is kept.
+    (Three live restores on 2026-12-07, SteamVR 2.19.6: each file byte-identical to before, 11 to 12 s
+    after the game was asked to quit. The refusal while SteamVR runs is verified offline only.)"""
+    st = steamvr_headless_status()
+    if not st:
+        return {"restored": False, "why": "no headless SteamVR session is open"}
+    t0 = time.time()
+    while steamvr_running() and time.time() - t0 < limit:
+        time.sleep(2)
+    running = steamvr_running()
+    if running:
+        raise HarnessError(f"SteamVR is still running ({running}), so the user's settings were not put back "
+                           f"yet; the copy is kept at {st['backup']}. Close SteamVR and call again")
+    for attempt in (1, 2):
+        try:
+            shutil.copyfile(st["backup"], st["settings"])
+        except OSError as e:
+            raise HarnessError(f"the user's SteamVR settings could not be put back from {st['backup']}: "
+                               f"{type(e).__name__}: {e}")
+        if attempt == 1:
+            time.sleep(3 if limit else 0)
+        if _sha256_file(st["settings"]) == st["sha256"]:
+            break
+    else:
+        raise HarnessError(f"SteamVR's settings file does not match the copy kept at {st['backup']} after "
+                           "two restores; something is still writing it")
+    for p in (_steamvr_state_path(), st["backup"]):
+        try:
+            os.remove(p)
+        except OSError:
+            pass
+    return {"restored": True, "settings": st["settings"], "seconds": round(time.time() - t0, 1)}
 
 
 # --------------------------------------------- pre-launch: quiet the popups --
@@ -3544,8 +3844,10 @@ def _user32():
     return u
 
 
-def game_window(exe_name="SkyrimSE.exe"):
-    """(pid, hwnd, title) of the game's visible top-level window, or None. Windows."""
+def game_window(exe_name=None):
+    """(pid, hwnd, title) of the game's visible top-level window, or None. Windows.
+    `exe_name` defaults to the selected runtime's game here and in the two helpers below."""
+    exe_name = exe_name or game_exe()
     for pid in _pids_of(exe_name):
         vis = [(h, t) for h, v, t in _windows_of(pid) if v]
         if vis:
@@ -3553,7 +3855,7 @@ def game_window(exe_name="SkyrimSE.exe"):
     return None
 
 
-def window_state(exe_name="SkyrimSE.exe"):
+def window_state(exe_name=None):
     """{found, iconic, foreground} for the game window: read-back, never inferred from what was asked."""
     w = game_window(exe_name)
     if not w:
@@ -3563,12 +3865,13 @@ def window_state(exe_name="SkyrimSE.exe"):
             "iconic": bool(u.IsIconic(w[1])), "foreground": (u.GetForegroundWindow() or 0) == w[1]}
 
 
-def minimize_game(exe_name="SkyrimSE.exe", limit=180, poll=0.5):
+def minimize_game(exe_name=None, limit=180, poll=0.5):
     """Minimize the game window and give the foreground back to the window below it: ShowWindowAsync(SW_MINIMIZE),
     posted to the window's queue so a busy game thread cannot hang the caller. Waits up to `limit` s for
     the window to exist, then up to 10 s for IsIconic to read back True. Never restores: SW_RESTORE on
     the game window changed its viewport (skyrim-autopilot protocol findings). Needs bAlwaysActive=1,
     or the engine pauses in the background. Returns the read-back state with `seconds` to the window."""
+    exe_name = exe_name or game_exe()
     t0 = time.time()
     w = None
     while time.time() - t0 < limit:
