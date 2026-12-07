@@ -169,8 +169,33 @@ process in every run; the route was not tried with them on.
 **Not covered on this route:** a field of view that matches a particular headset (the simulator
 offers ten built-in profiles or a symmetric angle), a hidden-area mask (the simulator does not
 implement the visibility-mask call), lens distortion and reprojection, a render size above 4096
-a side (the simulator's limit), any shader mod that starts, and OpenComposite Unleashed's own
-configuration tools, which were not run.
+a side (the simulator's limit), and OpenComposite Unleashed's own configuration tools, which
+were not run. Two shader mods that do start on it are in the next section.
+
+### Two shader mods on both VR routes (2026-12-07)
+
+**One configuration:** the game, DevBench, Mod Organizer and machine of the two sections above,
+with Engine Fixes VR 1.26 (its SKSE plugin as a mod and its three root files, the `d3dx9_42.dll`
+preloader, `tbbmalloc.dll` and `tbb12.dll`, beside the private game copy's executable) and one
+shader mod at a time: Open Shaders 2.26.0 or CSX 3.21.0, each installed as its installer does
+for Skyrim VR with its prebuilt VR shader cache. Six launches, driven by a private run script
+through this repository's harness. Each mod's generated files were kept out of the other's way
+by emptying Mod Organizer's overwrite folder between them.
+
+| Check | Launches | Result |
+|---|---|---|
+| Open Shaders without Engine Fixes VR, SteamVR's null driver | 2 | **The game ran and the mod did not.** Its log names the missing plugin; DevBench listed no tools from it. The second launch had the plugin but only two of its three root files, and the plugin failed to load (Windows error 126). A booted game and an answering DevBench say nothing about whether a shader mod is active: read `inspect kind=registrants` or the mod's log |
+| Open Shaders, SteamVR's null driver | 1 | **Worked.** The mod found DevBench 1.39.0 and registered 22 tools and extensions: `openshaders.feature`, `openshaders.settings`, `openshaders.profiler` and others, the `inspect` kinds `profiler` and `shadercache`, and the capture providers `openshaders` and `openshaders.native`. `openshaders.feature list` gave 57 features, 56 loaded, none marked as lacking VR support. `set` with `Enabled` false and then true on one feature was read back by `get` each time. `inspect kind=profiler` gave frame times (average, p95, p99) and GPU and CPU times per pass. The prebuilt cache was used (3894 hits, no failures). `capture` went through the provider: 3024x1680, both eyes side by side, lossless, HUD included and marked degraded for it |
+| CSX, SteamVR's null driver | 1 | **Worked.** No errors in its log; 60.0 frames a second in an interior test cell. It registered nothing with DevBench: its release build has its DevBench bridge compiled out, as its build manifest says. With no provider, `capture` is a 404 unless `allowNative` is passed |
+| Open Shaders, OpenComposite Unleashed 5.0.6 on OpenXR-Simulator 1.7.1 (preview off) | 1 | **Worked.** The same tools registered; 89.9 frames a second in an exterior city cell at the simulator's 90 Hz; the profiler answered; a provider capture was 2560x1400 (both eyes); teardown clean |
+| CSX, the same route | 1 | **Worked.** 90.0 frames a second in the same cell, no errors in its log, a native capture, teardown clean |
+
+**What these do not say.** Every frame rate above is the pacing limit of its route, so none
+ranks the two mods. Both upscale by default (each rendered 852x932 an eye for a 1280x1400
+display), so a comparison must set the upscaler first. Why Community Shaders 1.3.6 died on the
+simulator route earlier the same day is still unknown: these launches differ from that one in
+the shader build and in having Engine Fixes VR, and neither was isolated. CSX rewrote two files
+of its prebuilt cache inside its own mod folder during these launches.
 
 ## Carried over from the source (not re-measured here)
 
@@ -211,7 +236,8 @@ configuration tools, which were not run.
   frame rate is paced by the desktop monitor, whatever refresh rate the driver reports. Through
   OpenComposite Unleashed on an OpenXR simulator it followed the simulator's clock (72.0 and 90.0
   measured), but the harness does not set that route up, it crashed with the simulator's preview
-  or screenshot in use, and it did not start with Community Shaders 1.3.6 loaded. Neither route
+  or screenshot in use, and it did not start with Community Shaders 1.3.6 loaded (Open Shaders
+  2.26.0 and CSX 3.21.0 did). Neither route
   has lens distortion or a hidden-area mask, and neither has a particular headset's field of
   view, so the pixel count per eye can match a headset's while the visible scene and the
   compositor's work do not. A capture is one eye.

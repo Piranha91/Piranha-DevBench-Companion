@@ -328,10 +328,19 @@ indexed in the local handoff; the public requirements below stand on their own.
         give the harness calls for it (put the files in and take them out by hash, write the
         simulator's settings to a folder of its own, name the runtime for the game process only),
         each with a postcondition, as the SteamVR session has.
-      - On that route: Community Shaders 1.3.6 kills the game at startup (2 of 2), so no shader
-        mod has run at a headset's rate; find a shader build that starts, or the cause. The
-        simulator's preview and its screenshot each crash the game. It has no hidden-area mask
-        and no profile for a headset outside its ten, and stops at 4096 a side.
+      - On that route: Community Shaders 1.3.6 kills the game at startup (2 of 2), cause
+        unknown; Open Shaders 2.26.0 and CSX 3.21.0 start (2026-12-07, with Engine Fixes VR).
+        The simulator's preview and its screenshot each crash the game. It has no hidden-area
+        mask and no profile for a headset outside its ten, and stops at 4096 a side.
+      - A shader mod can register its own DevBench tools. Open Shaders 2.26.0 does: feature
+        get and set, a per-pass profiler, and a capture provider that saves both eyes. Carry
+        that into the skills (prefer a registered tool over the mouse-driven overlay menu;
+        check `inspect kind=registrants` before assuming a mod is active; a provider capture
+        on VR is both eyes side by side). Untested: the provider's bursts, `record replay`
+        checkpoints and goldens on VR.
+      - Mod Organizer's overwrite folder carries one shader mod's compiled cache and settings
+        into the next mod's launch. A driver that compares two has to empty or swap it between
+        them; today that is a private script.
       - The profile ini helpers name `skyrim.ini` where a VR profile has `skyrimvr.ini`, and the
         OBS capture source's default executable does not follow the runtime. Make both follow
         `runtime()`, with tests.
