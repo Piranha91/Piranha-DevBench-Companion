@@ -31,6 +31,23 @@
   pauses a quarter of a second before it injects the failure, and the run after that change
   passed. One clean run does not show the race is gone.
 
+**2026-12-07, with the VR runtime selector and the headless-session calls added: no full run was
+clean.** There are 216 unit tests now; the 13 new ones (`test_vr_runtime.py`) and every test that
+loads the harness passed in all five runs, and `selftest.py --offline-only` passed 40 of 40 in the
+four runs made with no game running. Each run failed one or two tests of the lock tool or the run
+log, neither of which was changed:
+
+- Runs 1 to 3 were started inside a hold whose lock file was named by a relative path. That makes
+  one lock-tool test wait until its 120 s timeout (see [FOLLOW-UP.md](FOLLOW-UP.md), smaller
+  items); it passed in both runs started with an absolute path. Run 1 also shared the machine with
+  a game launch and failed the run log's timing check described above.
+- Runs 4 and 5 failed a sabotage arm of the lock tool's queue-order test, which expects a queue
+  with its ordering removed to admit out of order and sometimes sees it admit in order. Alone, it
+  failed 1 of 5 repeats here and 1 of 8 on an unchanged export of the previous commit.
+- That export passed in full once (203 tests, 40 checks), started with an absolute lock path.
+
+A full run took 7.4 to 9.9 minutes and peaked near 700 MB.
+
 Not covered offline: anything that needs a running game, a real MO2 instance, OBS, or ffmpeg. The
 offline selftest reads the machine's process list (to decide the five checks above) and one unit test
 starts and stops a hidden `powershell Start-Sleep` through WMI. The lock tool's and the run log's
@@ -60,8 +77,9 @@ uses only the standard library.
 **Done on one configuration, 2026-12-04:** Skyrim Special Edition `SkyrimSE.exe` 1.7.104 (Steam),
 DevBench 1.36.0, Mod Organizer 2.5.2 (a portable instance, launched through its SKSE shortcut), OBS
 Studio 32.1.1 with obs-websocket 5.7.3, Windows 11, CPython 3.15.2; a 3840x2160 borderless game with
-`bAlwaysActive=1`, launched minimized by the harness. Nothing else is covered:
-see the next section for Skyrim VR, other game builds and other OBS versions.
+`bAlwaysActive=1`, launched minimized by the harness. Skyrim VR was measured separately on
+2026-12-07, with no headset; see [its own heading](#skyrim-vr-with-no-headset-2026-12-07). Other
+game builds and other OBS versions are in the carried-over table.
 
 **The harness has changed since that validation.** Later on 2026-12-04 `launch()` gained the
 instance lease (one more PowerShell call, to read the shortcut before starting it), `teardown()`
@@ -94,6 +112,40 @@ running (added 2026-12-04). The steps are in [FOLLOW-UP.md](FOLLOW-UP.md).
 | Game capture, native screenshot, teardown and restoration | the configuration above | **Passed, one try.** `video_start(allow_display=False)` returned `mode=game` at 3840x2160. A 21 s recording, playable, with five marks verified against the file (offset 550 ms). Frames at two marks were looked at: the hall interior before a 180-degree turn and the doors after it, each carrying the right mark colour and label. One native screenshot, 3840x2160, shows the same view as the recorded frame beside it; DevBench labelled it `nativeFallback`, `formatFromIni`, `hudNotSuppressed`, and the HUD is indeed in the picture. Teardown was clean (4.3 s, not forced); OBS closed with no crash log and with the user's profile and scene collection selected again |
 | Restoration after each launch | the configuration above | Mod Organizer's selected profile and its settings file were byte-identical to before each run. With a copy of the profile's files kept at the start of a launch, one line differed afterwards: the game's own screenshot counter in `skyrimprefs.ini`. **Not fully accounted for:** two list files (`modlist.txt`, `plugins.txt`) differed from a hash-only snapshot taken four hours before the first launch. They were rewritten when Mod Organizer and the game started in that launch; no copy of the earlier content existed, so what changed is unknown. The two later launches did not change them |
 
+### Skyrim VR with no headset (2026-12-07)
+
+**One configuration:** Skyrim VR `SkyrimVR.exe` 1.4.15 with SKSEVR 2.0.12, started from a private
+copy of the game folder through a portable Mod Organizer 2.5.2 instance's SKSE shortcut; DevBench
+1.39.0 with VR Address Library 0.314.0; SteamVR 2.19.6 forced to its own null driver; Windows 11,
+CPython 3.15.2, one NVIDIA GPU, a 3840x2160 desktop at 60 Hz. Nobody wore a headset and no picture
+was sent to one.
+
+**Two kinds of run, kept apart in the table.** *Night*: a private run script drove the installed
+harness as it was on 2026-12-04, passing the port and the executable by hand and editing SteamVR's
+settings itself (15 launches). *Day*: three launches through this repository's harness with the
+runtime selector and the headless-session calls added that day. The text in the working tree
+differs from the text that was launched in comments and docstrings only.
+
+| Check | Run | Result |
+|---|---|---|
+| `configure(runtime="vr")`, then `launch()`, `health_check()` and `teardown()` with no port, executable or `watch` argument | day, 3 launches | **Passed 3 of 3.** The port came from DevBench's `vr` mirror, the health check confirmed `SkyrimVR.exe` and `vr: true`, the window was left up, and teardown was clean in under 6 s the two times the game was still running. Mod Organizer exited by itself |
+| `steamvr_headless_begin()` before the launch, `steamvr_headless_end()` after teardown | day, 3 sessions | **Passed 3 of 3.** The game started SteamVR on the null driver and reached the main menu within a minute; SteamVR exited by itself after the game; the settings file was byte-identical to before each time and the state file was gone. Not exercised live: any refusal, `steamvr_stop()`, ending a session from another process |
+| `render=(4028, 3380)`, `refresh=72` | day, 1 session | The null driver logged that render target and 72 Hz, SteamVR named 4028x3380 as the recommended size for the application, and a native capture was 4028x3380 (one eye). GPU utilisation in the same exterior cell at the same frame rate was 41%, against 16% at the driver's own 1512x1680. **The frame rate did not follow `refresh`:** 60.0 frames a second with the driver reporting 90 Hz and reporting 72 Hz, on a 60 Hz desktop |
+| A new game by `coc` into an interior test cell, then `coc` to an exterior city cell | day, 3 sessions | Loaded each time and `inspect scene` named the worldspace; 60 frames a second in two sessions. **In the first session SteamVR's compositor ended with an access violation four seconds into the exterior load.** The game went on at about 5 frames a second and, five minutes later, exited without a crash log as a node recording was stopped. The same steps did not repeat either event in the next session. Not explained |
+| Actor reads in the exterior cell | day, 2 sessions | `actor_census()` was complete with `formType` `ACHR` and with `Actor` (69 to 72 actors, the player listed, `count` and `truncated` present). A 12-sample position series per actor through `inspect refs`, Papyrus reads on an NPC (combat and sit state, level, package, an actor value, location, equipped weapon, distance), `inspect nodes`, `inspect inventory` and `actor listIdles` all answered |
+| Per-frame node recording (`record start` with `nodes`) | day, 1 session | 187 frames for the player and 201 for an NPC in 3 s each, written to the `.nodes.ndjson` file; the game was unaffected. See the row above for the one exit |
+| DevBench's mouse device on a mod's overlay menu (Community Shaders 1.3.6) | day, 1 session | `input device=mouse` `move` with `focusWindow`, then `click`: checkboxes toggled, a feature's panel opened, the menu's save button wrote the changed value to the mod's settings file (and the value put back). A `down`, `move`, `up` drag moved a slider. The menu is drawn only in the desktop window, so reading it took a window capture made outside the harness. **Not shown:** the toggle's effect on the rendered picture. Two captures with one setting differed as much as two with different settings, because a native capture carries the HUD and the scene is animated |
+| `inspect draws` | day, 3 sessions | Frames, frame time and object counts per pass answered. With that shader mod loaded, the main pass carried no GPU time and no objects were attributed to the eye's render target |
+| The harness's client calls against the VR game: console with captured output, Papyrus calls, a scenario, `wait`, keyboard injection, native captures | night | Passed on the stock null driver. The player walked under an injected key; captures were one eye at 1512x1680 |
+| Headset and free camera | night | Pose sequences through `input device=vrTrackedSet` turned and moved the view (35.0 units for 0.5 m on each axis); the free camera drove to a position with zero error. **Not passes:** `camera get` angles did not track the headset (30 degrees of pitch read back as 5.6); `reach` did not converge (38 and 62 units from its target); an injected trigger press reached the game's input events and did not change the player's attack state; the null driver reports the headset at floor height until a sequence sets a pose |
+| Saves and bursts | night | `game save` answers 404 on VR (no `SaveGame` on `Game`). `capture burst` is a 404 without a capture provider, as on the flat runtime |
+| Other builds | night | DevBench 1.16.1 through 1.39.0 stopped at a message box with VR Address Library 0.195.0 (id 525008 not found); 0.314.0 fixed 1.39.0 and the older builds were not retried. Community Shaders 0.8.7, 1.2.0 and 1.3.6 loaded beside DevBench with every check unchanged; an unofficial build from 2025-09-09 crashed at the main menu with and without DevBench |
+| Other runtimes | night | A third-party null driver that adds two controller devices gave the same result on every check (2 launches). OpenComposite with an OpenXR simulator as the runtime started a session, then its compositor lost the D3D device (1 launch, not pursued) |
+
+**Not covered on VR:** `selftest.py` against the running game, OBS recording, a minimized launch,
+a real headset, controllers on the stock null driver (it reports the headset only), a full mod
+list, loading a save.
+
 ## Carried over from the source (not re-measured here)
 
 | Component | What the source records | Status here |
@@ -101,9 +153,9 @@ running (added 2026-12-04). The steps are in [FOLLOW-UP.md](FOLLOW-UP.md).
 | **Operating system** | Windows only. Launch goes through WMI and PowerShell; process and window handling use Windows APIs | Offline tests run on Windows 11 |
 | **Skyrim Special Edition** (flat) | Every dated measurement names `SkyrimSE.exe` 1.7.104 | Carried over; 1.7.104 (Steam) live-validated here 2026-12-04 |
 | **Anniversary Edition, GOG** | DevBench treats SE and AE as one flat runtime on port 8920. The source records no measurement that names an AE or GOG build | **Unverified** |
-| **Skyrim VR** | Not established. `health_check(expect_vr=)` can assert the runtime and the process lists include `SkyrimVR.exe`, but the defaults assume flat: executable `SkyrimSE.exe`, DevBench's `se` runtime-file mirror, port 8920. DevBench's VR-only features are marked untested in the API reference, and the minimize-on-launch finding excludes VR | **Unsupported until validated**; pass the port, executable and `expect_vr` explicitly if you try |
+| **Skyrim VR** | Not established in the source: its defaults assumed the flat game, and the minimize-on-launch finding excludes VR | **Headless only, one configuration** (1.4.15 on SteamVR 2.19.6's null driver, 2026-12-07, above): select it with `configure(runtime="vr")`. A session with a real headset, OBS recording and `selftest.py` on VR are unmeasured |
 | **Skyrim LE** | Not supported by DevBench as documented | Unsupported |
-| **DevBench** | API reference transcribed and measured at 1.16.1 (2026-09-05), re-checked at 1.32.0 (2026-10-28); checked in depth at 1.36.0 (2026-11-13); 1.39.0 passed a smoke (2026-11-23). The `actor` node, run-in-place calls and per-frame node recording added in 1.34–1.39 are untested. Port discovery from the `%LOCALAPPDATA%` mirror needs 1.18.1+ | Carried over; 1.36.0 live-validated here 2026-12-04. `GET /api/tools` on the installed version is the authority |
+| **DevBench** | API reference transcribed and measured at 1.16.1 (2026-09-05), re-checked at 1.32.0 (2026-10-28); checked in depth at 1.36.0 (2026-11-13); 1.39.0 passed a smoke (2026-11-23). Per-frame node recording was exercised on VR with 1.39.0 (2026-12-07); the `actor` node and run-in-place calls added in 1.34–1.39 are untested. Port discovery from the `%LOCALAPPDATA%` mirror needs 1.18.1+ | Carried over; 1.36.0 live-validated here 2026-12-04. `GET /api/tools` on the installed version is the authority |
 | **Mod Organizer 2** | Profile helpers written against 2.5.2 behaviour (it re-enables a disabled plugin that an enabled plugin needs). Launch is through an MO2 shortcut (`.lnk`), started outside the caller's job object | Carried over; launch, profile selection and its restoration live-validated here on 2.5.2, 2026-12-04 |
 | **SKSE** | Required by DevBench; no version recorded in the source | Unrecorded |
 | **OBS Studio** | Written against OBS 32.1.1 and obs-websocket 5.7.3 (read 2026-09-03). obs-websocket 5 is bundled with OBS 28 and later; no version other than 32.1.1 is recorded as run | Live-validated here on 32.1.1 with obs-websocket 5.7.3, 2026-12-04; other versions unverified |
@@ -127,7 +179,17 @@ running (added 2026-12-04). The steps are in [FOLLOW-UP.md](FOLLOW-UP.md).
   older copy kept elsewhere with its own queue folder is a separate queue until it is replaced.
 - **The run log's store grows until its upkeep runs**, which happens when a run finishes and a day
   has passed since the last upkeep. A machine where no run ever finishes cleanly is not bounded.
-- **Windows only**, and written for the flat SE runtime.
+- **Windows only.** Written for the flat SE runtime; the VR runtime has a selector and a headless
+  session, measured on one configuration.
+- **A headless VR session measures the renderer, not a headset.** The frame rate is paced by the
+  desktop monitor, whatever refresh rate the null driver reports. The null driver has no lens
+  distortion, no hidden-area mask and its own field of view, so the pixel count per eye can match
+  a headset's while the visible scene and the compositor's work do not. A capture is one eye.
+- **A headless VR session edits a file that belongs to the user**: SteamVR's settings. It is
+  restored byte for byte by `steamvr_headless_end()`; a driver that dies in between leaves the
+  state file from which a later process can restore it.
+- **SteamVR's compositor crashed once in three headless sessions**, unexplained; the game does not
+  stop when it does. Check `steamvr_running()` for `vrcompositor.exe` before trusting a frame rate.
 - **The camera readback prediction tool is not here.** The screenshot skill mentions `shotplan.py`, a
   SkyWright tool that predicts a camera readback per shot. Without it, compute the prediction from the
   contract in `skills/devbench-screenshots/references/camera-and-capture.md`.

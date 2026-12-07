@@ -73,7 +73,9 @@ installed, never an instance someone plays on, and one owner for the game, MO2 a
 
 - [x] Write the versions and results into SUPPORT.md under "Live validation from this repository".
 - [ ] Skyrim VR, an Anniversary Edition or GOG build, and OBS versions other than 32.1.1 stay
-      "unverified" until someone runs the same three launches on them.
+      "unverified" until someone runs the same three launches on them. (Skyrim VR was launched and
+      driven with no headset on 2026-12-07, but not through these three launches: `selftest.py` and
+      OBS recording have not run on it. See the VR items at the end of this page.)
 
 ## B. Consumer cutover
 
@@ -245,6 +247,23 @@ Do this last, after parts A and B, in one change so the fork's guards pass.
 - [ ] The render-thread crash at `SkyrimSE.exe+154BC2B` in the self-test's cross-cell arm has now
       been seen twice on DevBench 1.36.0 and is unexplained (in-game skill's protocol findings).
       Deciding whether it is the game, the load order or DevBench needs runs designed for that.
+- [ ] One lock-tool test depends on how the suite itself was started. When the offline suite runs
+      inside a hold whose `--lock` was given as a relative path, `test_idle_lock`'s R2 (a hold
+      leaves its reference only while it holds) times out at 120 s: its inner hold reads the
+      machine's real process list, cannot resolve the outer hold's lock path from the suite's
+      scratch working directory, registers the outer hold as an old-code waiter in its own
+      temporary queue and waits behind it. With an absolute `--lock` the suite passes, and the
+      test passes alone either way (measured 2026-12-07, three failing runs and their cause read
+      from the inner hold's own queue files). Decide whether the scan should ignore a hold it
+      cannot place, or the test should hide the process list.
+- [ ] A sabotage arm in the lock tool's tests is a coin that sometimes lands the wrong way.
+      `test_idle_lock`'s S1 removes the queue's ordering and expects first-in-first-out to break;
+      the unordered queue admitted in order in 2 of 13 repeats of that test alone (one of them on
+      the last commit, unchanged) and in 2 of 5 full runs (2026-12-07), which fails the arm with
+      "AssertionError not raised". Make the arm force the out-of-order admission instead of
+      waiting for it.
+- [ ] The run log's handle-timing check, softened on 2026-12-04, failed once more in five full
+      runs on 2026-12-07, in the run that shared the machine with a game launch.
 - [ ] Two sessions that share one MO2 instance. `launch()` refuses while a Mod Organizer is already
       running, and since 2026-12-04 it also leases the instance, so a second driver's `launch()`
       refuses for as long as the first one's Mod Organizer runs or its process has not torn down.
@@ -271,10 +290,37 @@ indexed in the local handoff; the public requirements below stand on their own.
 
 <a id="vr-feasibility"></a>
 
-- [ ] **VR feasibility.** Read the SkyrimVR Devkit/null-driver interfaces and current DevBench VR
+- [x] **VR feasibility.** Read the SkyrimVR Devkit/null-driver interfaces and current DevBench VR
       actions; determine how the harness could launch, drive, capture and restore a VR session.
       After the operator chooses a scratch instance and approves reversible SteamVR changes,
-      run one unattended smoke or record the specific block. VR remains unverified until then.
+      run one unattended smoke or record the specific block. (2026-12-07: SteamVR's own null driver
+      is enough. Skyrim VR 1.4.15 was launched, driven by DevBench 1.39.0, captured, torn down and
+      SteamVR's settings restored, 18 launches in all; a third-party null driver changed nothing
+      and the OpenComposite route failed after starting a session. Results in
+      [SUPPORT.md](SUPPORT.md#skyrim-vr-with-no-headset-2026-12-07).)
+
+<a id="vr-next"></a>
+
+- [ ] **VR: what the 2026-12-07 runs left open.** The runtime selector (`configure(runtime="vr")`)
+      and the headless SteamVR session (`steamvr_headless_begin`, `steamvr_headless_end`,
+      `steamvr_stop`) are drafted in the harness with offline tests and three live launches.
+      - Run `selftest.py` against a VR game and record which checks assume the flat runtime.
+      - Exercise live what was only tested offline: `steamvr_stop()` on a running SteamVR, the
+        refusals, ending a session from a second process.
+      - Carry the VR findings into the skills' protocol findings and the API reference (the
+        headset starts at floor height; `camera get` angles do not track the headset; `game save`
+        is absent; a capture is one eye; an overlay menu is drawn only in the desktop window and
+        is operated through `input device=mouse`). Neither file was edited with the draft.
+      - A window capture and a mouse helper in the harness, each with a postcondition, if a
+        second driver needs them. Today both live in a private run script.
+      - The compositor's one crash during an exterior load, and the game's exit that followed it:
+        reproduce or bound it before a long unattended VR run depends on a frame rate.
+      - `reach` not converging and an injected trigger that does not swing: decide whether to
+        reproduce for upstream. The operator decides whether to file.
+      - Frame pacing follows the desktop monitor. A performance comparison at a headset's render
+        size is a GPU-load comparison at the monitor's rate until a way to pace at the headset's
+        rate is found and measured.
+      - OBS recording and a minimized launch on VR are unmeasured.
 
 <a id="second-exterior-coc"></a>
 
