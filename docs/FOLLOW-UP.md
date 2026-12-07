@@ -240,11 +240,8 @@ Do this last, after parts A and B, in one change so the fork's guards pass.
       copying with `tools/install.py` were exercised.
 - [ ] The harness leaves a few files unclosed in its profile and config readers (Python prints
       `ResourceWarning` under the tests). Harmless today; inherited.
-- [ ] `goto_cell` does not check between tries that the game process still exists. After a game crash
-      on 2026-12-04 it waited through three full cell-load timeouts, 8.6 minutes, before failing. A
-      process check between tries would end it in seconds. Inherited. The self-test's `teardown`
-      check then passed, because no game process was left: true, but it does not say the game
-      had crashed.
+- [ ] Game-exit checks for `goto_cell` and `wait_ready` are consolidated in
+      [the transferred follow-up](#dead-game-waits) below.
 - [ ] The render-thread crash at `SkyrimSE.exe+154BC2B` in the self-test's cross-cell arm has now
       been seen twice on DevBench 1.36.0 and is unexplained (in-game skill's protocol findings).
       Deciding whether it is the game, the load order or DevBench needs runs designed for that.
@@ -254,3 +251,57 @@ Do this last, after parts A and B, in one change so the fork's guards pass.
       Still open: the lease is cooperative, so a tool that starts that instance's Mod Organizer
       without asking is not stopped; the profile-editing helpers do not consult it; and it has not
       been exercised around a real Mod Organizer.
+
+## Follow-ups transferred on 2026-12-05
+
+These six unfinished investigations now belong to this project. Moving them here does not
+mark them implemented or live-validated. Historical source packets and private evidence are
+indexed in the local handoff; the public requirements below stand on their own.
+
+<a id="release-checks"></a>
+
+- [ ] **DevBench release checks and runtime follow-ups.** Continue the established weekly release
+      check, verify release identity and current installation, and adopt only after the applicable
+      smoke/retests and restoration checks. Carry the idle-camera guard experiment (at least
+      150 seconds with `disableVanityCamera:false`), tick-rate wait sweep, base-scripted
+      `GetFormFromFile`, and omitted `Enable`/`Disable` arguments in reused drivers. Reconcile the
+      earlier screenshot-skill proposals and unused-version cleanup separately. Version 1.39.0
+      had a November smoke; that does not establish a production switch. Use SUPPORT.md for
+      measured support, and check the current release at execution time.
+
+<a id="vr-feasibility"></a>
+
+- [ ] **VR feasibility.** Read the SkyrimVR Devkit/null-driver interfaces and current DevBench VR
+      actions; determine how the harness could launch, drive, capture and restore a VR session.
+      After the operator chooses a scratch instance and approves reversible SteamVR changes,
+      run one unattended smoke or record the specific block. VR remains unverified until then.
+
+<a id="second-exterior-coc"></a>
+
+- [ ] **Second exterior `coc` crash.** Investigate the November cases at `+0658012` / `+0FEE6A6`,
+      including one with free camera read back off. One `coc` per launch was a successful
+      workaround in nine launches, not a diagnosis. Carry that qualification into protocol
+      findings; compare a wait, intervening interior travel and marker movement in a bounded
+      scratch-instance study. Keep this distinct from the `+154BC2B` item above.
+
+<a id="inspect-null-base"></a>
+
+- [ ] **Missing-base inspection crash.** DevBench 1.36.0 `inspect refs` crashed on missing-base
+      REFR, ACHR, PGRE and PHZD references in the November study. Check the current release
+      before reproducing. Record the hazard in protocol findings, guard affected driver use,
+      and prepare an upstream reproduction if still relevant; the operator decides whether to file it.
+
+<a id="dead-game-waits"></a>
+
+- [ ] **End waits after game exit.** Consolidate `wait_ready` waiting its full 420 seconds after
+      exit with `goto_cell` waiting three cell-load timeouts (8.6 minutes on December 4).
+      Use the harness's process check, stop promptly with a stated game-exit result, and preserve
+      normal timeouts for a game that is still alive. A successful teardown after a crash is not
+      proof that the preceding run succeeded. Verify both wait paths with known-answer controls.
+
+<a id="nested-hold-cleanup"></a>
+
+- [ ] **Nested-hold cleanup.** When an outer hold reaches its maximum and stops its process tree,
+      release the locks owned by that tree's nested holds, using their shared slot identity.
+      Record each release. Reproduce with an outer timeout and nested hold, and prove unrelated
+      locks remain intact. The old failure left a stale lock blocking subsequent work for hours.
