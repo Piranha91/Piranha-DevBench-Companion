@@ -303,7 +303,7 @@ indexed in the local handoff; the public requirements below stand on their own.
 
 - [ ] **VR: what the 2026-12-07 runs left open.** The runtime selector (`configure(runtime="vr")`)
       and the headless SteamVR session (`steamvr_headless_begin`, `steamvr_headless_end`,
-      `steamvr_stop`) are drafted in the harness with offline tests and three live launches.
+      `steamvr_stop`) are in the harness with offline tests and three live launches.
       - Run `selftest.py` against a VR game and record which checks assume the flat runtime.
       - Exercise live what was only tested offline: `steamvr_stop()` on a running SteamVR, the
         refusals, ending a session from a second process.
@@ -313,13 +313,28 @@ indexed in the local handoff; the public requirements below stand on their own.
         is operated through `input device=mouse`). Neither file was edited with the draft.
       - A window capture and a mouse helper in the harness, each with a postcondition, if a
         second driver needs them. Today both live in a private run script.
-      - The compositor's one crash during an exterior load, and the game's exit that followed it:
-        reproduce or bound it before a long unattended VR run depends on a frame rate.
+      - The compositor's one crash during an exterior load: its likely cause is now recorded (the
+        GPU driver, just after the desktop display re-enumerated). Still open: a check that
+        `vrcompositor.exe` is alive wherever a driver reads a frame rate, and a way to keep the
+        display from re-enumerating during an unattended session.
+      - The game's exit that followed was DevBench 1.39.0 throwing a JSON type error it did not
+        catch while stopping a node recording with the compositor gone. Prepare an upstream
+        reproduction; the operator decides whether to file.
       - `reach` not converging and an injected trigger that does not swing: decide whether to
         reproduce for upstream. The operator decides whether to file.
-      - Frame pacing follows the desktop monitor. A performance comparison at a headset's render
-        size is a GPU-load comparison at the monitor's rate until a way to pace at the headset's
-        rate is found and measured.
+      - Frame pacing follows the desktop monitor on SteamVR's null driver. OpenComposite
+        Unleashed 5.0.6 on OpenXR-Simulator 1.7.1 paced at the simulator's rate (72.0 and 90.0
+        measured) with the simulator's preview off. That route lives in a private run script:
+        give the harness calls for it (put the files in and take them out by hash, write the
+        simulator's settings to a folder of its own, name the runtime for the game process only),
+        each with a postcondition, as the SteamVR session has.
+      - On that route: Community Shaders 1.3.6 kills the game at startup (2 of 2), so no shader
+        mod has run at a headset's rate; find a shader build that starts, or the cause. The
+        simulator's preview and its screenshot each crash the game. It has no hidden-area mask
+        and no profile for a headset outside its ten, and stops at 4096 a side.
+      - The profile ini helpers name `skyrim.ini` where a VR profile has `skyrimvr.ini`, and the
+        OBS capture source's default executable does not follow the runtime. Make both follow
+        `runtime()`, with tests.
       - OBS recording and a minimized launch on VR are unmeasured.
 
 <a id="second-exterior-coc"></a>

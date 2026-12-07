@@ -131,7 +131,7 @@ differs from the text that was launched in comments and docstrings only.
 | `configure(runtime="vr")`, then `launch()`, `health_check()` and `teardown()` with no port, executable or `watch` argument | day, 3 launches | **Passed 3 of 3.** The port came from DevBench's `vr` mirror, the health check confirmed `SkyrimVR.exe` and `vr: true`, the window was left up, and teardown was clean in under 6 s the two times the game was still running. Mod Organizer exited by itself |
 | `steamvr_headless_begin()` before the launch, `steamvr_headless_end()` after teardown | day, 3 sessions | **Passed 3 of 3.** The game started SteamVR on the null driver and reached the main menu within a minute; SteamVR exited by itself after the game; the settings file was byte-identical to before each time and the state file was gone. Not exercised live: any refusal, `steamvr_stop()`, ending a session from another process |
 | `render=(4028, 3380)`, `refresh=72` | day, 1 session | The null driver logged that render target and 72 Hz, SteamVR named 4028x3380 as the recommended size for the application, and a native capture was 4028x3380 (one eye). GPU utilisation in the same exterior cell at the same frame rate was 41%, against 16% at the driver's own 1512x1680. **The frame rate did not follow `refresh`:** 60.0 frames a second with the driver reporting 90 Hz and reporting 72 Hz, on a 60 Hz desktop |
-| A new game by `coc` into an interior test cell, then `coc` to an exterior city cell | day, 3 sessions | Loaded each time and `inspect scene` named the worldspace; 60 frames a second in two sessions. **In the first session SteamVR's compositor ended with an access violation four seconds into the exterior load.** The game went on at about 5 frames a second and, five minutes later, exited without a crash log as a node recording was stopped. The same steps did not repeat either event in the next session. Not explained |
+| A new game by `coc` into an interior test cell, then `coc` to an exterior city cell | day, 3 sessions | Loaded each time and `inspect scene` named the worldspace; 60 frames a second in two sessions. **In the first session SteamVR's compositor ended with an access violation four seconds into the exterior load.** The game went on at about 5 frames a second and, five minutes later, exited without a crash log as a node recording was stopped. The same steps did not repeat either event in the next session. **Causes, read afterwards from Windows' event log and the two crash dumps.** The compositor faulted inside the GPU vendor's Direct3D 11 driver (NVIDIA `nvwgf2umx.dll` 32.0.16.1088, a write through a null pointer), one second after its own log shows the desktop display's audio endpoint leaving and returning three times; Windows had logged a monitor power transition when SteamVR started. The two sessions without a crash have neither line. Likely a display that woke and re-enumerated; one occurrence, so not proven. The game's exit was an abort: the dump holds a C++ exception thrown from `devbench.dll` whose type is `nlohmann::json type_error`, so DevBench 1.39.0 raised a JSON type error it did not catch while stopping a node recording with the compositor gone. The same call succeeded twice in a healthy session |
 | Actor reads in the exterior cell | day, 2 sessions | `actor_census()` was complete with `formType` `ACHR` and with `Actor` (69 to 72 actors, the player listed, `count` and `truncated` present). A 12-sample position series per actor through `inspect refs`, Papyrus reads on an NPC (combat and sit state, level, package, an actor value, location, equipped weapon, distance), `inspect nodes`, `inspect inventory` and `actor listIdles` all answered |
 | Per-frame node recording (`record start` with `nodes`) | day, 1 session | 187 frames for the player and 201 for an NPC in 3 s each, written to the `.nodes.ndjson` file; the game was unaffected. See the row above for the one exit |
 | DevBench's mouse device on a mod's overlay menu (Community Shaders 1.3.6) | day, 1 session | `input device=mouse` `move` with `focusWindow`, then `click`: checkboxes toggled, a feature's panel opened, the menu's save button wrote the changed value to the mod's settings file (and the value put back). A `down`, `move`, `up` drag moved a slider. The menu is drawn only in the desktop window, so reading it took a window capture made outside the harness. **Not shown:** the toggle's effect on the rendered picture. Two captures with one setting differed as much as two with different settings, because a native capture carries the HUD and the scene is animated |
@@ -140,11 +140,37 @@ differs from the text that was launched in comments and docstrings only.
 | Headset and free camera | night | Pose sequences through `input device=vrTrackedSet` turned and moved the view (35.0 units for 0.5 m on each axis); the free camera drove to a position with zero error. **Not passes:** `camera get` angles did not track the headset (30 degrees of pitch read back as 5.6); `reach` did not converge (38 and 62 units from its target); an injected trigger press reached the game's input events and did not change the player's attack state; the null driver reports the headset at floor height until a sequence sets a pose |
 | Saves and bursts | night | `game save` answers 404 on VR (no `SaveGame` on `Game`). `capture burst` is a 404 without a capture provider, as on the flat runtime |
 | Other builds | night | DevBench 1.16.1 through 1.39.0 stopped at a message box with VR Address Library 0.195.0 (id 525008 not found); 0.314.0 fixed 1.39.0 and the older builds were not retried. Community Shaders 0.8.7, 1.2.0 and 1.3.6 loaded beside DevBench with every check unchanged; an unofficial build from 2025-09-09 crashed at the main menu with and without DevBench |
-| Other runtimes | night | A third-party null driver that adds two controller devices gave the same result on every check (2 launches). OpenComposite with an OpenXR simulator as the runtime started a session, then its compositor lost the D3D device (1 launch, not pursued) |
+| Other runtimes | night | A third-party null driver that adds two controller devices gave the same result on every check (2 launches). OpenComposite with an OpenXR simulator as the runtime started a session, then its compositor lost the D3D device (1 launch, not pursued; the next section has the route that worked) |
 
 **Not covered on VR:** `selftest.py` against the running game, OBS recording, a minimized launch,
 a real headset, controllers on the stock null driver (it reports the headset only), a full mod
 list, loading a save.
+
+### Skyrim VR through OpenComposite Unleashed and an OpenXR simulator (2026-12-07)
+
+**One configuration:** the game, DevBench, Mod Organizer and machine of the section above, with
+OpenComposite Unleashed 5.0.6 (its `openvr_api.dll` and companion files beside the private game
+copy's executable, its SKSE plugin and interface files as a mod) and no SteamVR session. Seven
+launches, driven by a private run script through this repository's harness with
+`configure(runtime="vr")`. **The harness has no call for this route:** putting the files in,
+writing the simulator's settings, naming the runtime for the game process and taking it all out
+again were the script's. The machine's implicit OpenXR API layers were turned off for the game
+process in every run; the route was not tried with them on.
+
+| Check | Launches | Result |
+|---|---|---|
+| OpenXR runtime: SteamVR's own, with SteamVR on its null driver | 1 | **Failed.** OpenComposite Unleashed created its OpenXR instance, then stopped at its own error box creating the Direct3D device (`createDeviceRes`, 0x80070057). SteamVR had logged that reading the display's identity timed out: with no display it names a graphics adapter that cannot be found |
+| OpenXR runtime: OpenXR-Simulator 1.7.1 (`XR_RUNTIME_JSON` for the game process only), its defaults | 1 | **Failed.** The session reached focus and ran 82 frames, then the game crashed creating a texture: the crash the older OpenComposite build gave in the section above. The simulator logged a failure to create the render target for its desktop preview on every frame |
+| The simulator with its desktop preview off (`preview_fps` 0 and `SIMXR_AUTOMATION_ONLY=1`) | 3 | **Worked.** Main menu in 18 s, DevBench ready, the headset and both controllers reported, an interior test cell and an exterior city cell loaded, the actor reads of the section above answered, a head pose written to the simulator's command file was read back by DevBench, teardown was clean. 90.0 frames a second at the simulator's default rate, on a 60 Hz desktop; captures were one eye at the simulator's 1280x1400. **One of the three ended early:** the script asked the simulator for a screenshot and the game aborted in that frame. The script no longer asks |
+| A headset's size and rate: 4028x3380 an eye, `OPENXR_SIM_REFRESH_HZ=72`, a symmetric 104-degree field of view | 1 of those 3 | 72.0 frames a second in the exterior city cell, a 13.889 ms frame period in OpenComposite Unleashed's log, captures 4028x3380, GPU utilisation 22% with no shader mod loaded |
+| The same with Community Shaders 1.3.6 enabled | 2 | **Failed twice.** The game process died at startup, before the main menu. That shader mod alone and OpenComposite Unleashed alone both start |
+| Restoration | 7 | After every launch the game copy's `openvr_api.dll` was the stock file by hash, the files the package added were gone, and the Mod Organizer settings file was as before |
+
+**Not covered on this route:** a field of view that matches a particular headset (the simulator
+offers ten built-in profiles or a symmetric angle), a hidden-area mask (the simulator does not
+implement the visibility-mask call), lens distortion and reprojection, a render size above 4096
+a side (the simulator's limit), any shader mod that starts, and OpenComposite Unleashed's own
+configuration tools, which were not run.
 
 ## Carried over from the source (not re-measured here)
 
@@ -153,7 +179,7 @@ list, loading a save.
 | **Operating system** | Windows only. Launch goes through WMI and PowerShell; process and window handling use Windows APIs | Offline tests run on Windows 11 |
 | **Skyrim Special Edition** (flat) | Every dated measurement names `SkyrimSE.exe` 1.7.104 | Carried over; 1.7.104 (Steam) live-validated here 2026-12-04 |
 | **Anniversary Edition, GOG** | DevBench treats SE and AE as one flat runtime on port 8920. The source records no measurement that names an AE or GOG build | **Unverified** |
-| **Skyrim VR** | Not established in the source: its defaults assumed the flat game, and the minimize-on-launch finding excludes VR | **Headless only, one configuration** (1.4.15 on SteamVR 2.19.6's null driver, 2026-12-07, above): select it with `configure(runtime="vr")`. A session with a real headset, OBS recording and `selftest.py` on VR are unmeasured |
+| **Skyrim VR** | Not established in the source: its defaults assumed the flat game, and the minimize-on-launch finding excludes VR | **Headless only, one configuration** (1.4.15 on SteamVR 2.19.6's null driver, 2026-12-07, above): select it with `configure(runtime="vr")`. The same game also ran through OpenComposite Unleashed 5.0.6 on an OpenXR simulator, set up outside the harness (above). A session with a real headset, OBS recording and `selftest.py` on VR are unmeasured |
 | **Skyrim LE** | Not supported by DevBench as documented | Unsupported |
 | **DevBench** | API reference transcribed and measured at 1.16.1 (2026-09-05), re-checked at 1.32.0 (2026-10-28); checked in depth at 1.36.0 (2026-11-13); 1.39.0 passed a smoke (2026-11-23). Per-frame node recording was exercised on VR with 1.39.0 (2026-12-07); the `actor` node and run-in-place calls added in 1.34–1.39 are untested. Port discovery from the `%LOCALAPPDATA%` mirror needs 1.18.1+ | Carried over; 1.36.0 live-validated here 2026-12-04. `GET /api/tools` on the installed version is the authority |
 | **Mod Organizer 2** | Profile helpers written against 2.5.2 behaviour (it re-enables a disabled plugin that an enabled plugin needs). Launch is through an MO2 shortcut (`.lnk`), started outside the caller's job object | Carried over; launch, profile selection and its restoration live-validated here on 2.5.2, 2026-12-04 |
@@ -181,15 +207,25 @@ list, loading a save.
   has passed since the last upkeep. A machine where no run ever finishes cleanly is not bounded.
 - **Windows only.** Written for the flat SE runtime; the VR runtime has a selector and a headless
   session, measured on one configuration.
-- **A headless VR session measures the renderer, not a headset.** The frame rate is paced by the
-  desktop monitor, whatever refresh rate the null driver reports. The null driver has no lens
-  distortion, no hidden-area mask and its own field of view, so the pixel count per eye can match
-  a headset's while the visible scene and the compositor's work do not. A capture is one eye.
+- **A headless VR session measures the renderer, not a headset.** On SteamVR's null driver the
+  frame rate is paced by the desktop monitor, whatever refresh rate the driver reports. Through
+  OpenComposite Unleashed on an OpenXR simulator it followed the simulator's clock (72.0 and 90.0
+  measured), but the harness does not set that route up, it crashed with the simulator's preview
+  or screenshot in use, and it did not start with Community Shaders 1.3.6 loaded. Neither route
+  has lens distortion or a hidden-area mask, and neither has a particular headset's field of
+  view, so the pixel count per eye can match a headset's while the visible scene and the
+  compositor's work do not. A capture is one eye.
+- **Some helpers still assume the flat game on VR.** The profile ini helpers (popup preflight and
+  quieting) look for `skyrim.ini`, and a VR profile's file is `skyrimvr.ini`; the OBS capture
+  source matches `SkyrimSE.exe` unless `exe_match` is set. Found by reading, 2026-12-07; neither
+  was run on VR.
 - **A headless VR session edits a file that belongs to the user**: SteamVR's settings. It is
   restored byte for byte by `steamvr_headless_end()`; a driver that dies in between leaves the
   state file from which a later process can restore it.
-- **SteamVR's compositor crashed once in three headless sessions**, unexplained; the game does not
-  stop when it does. Check `steamvr_running()` for `vrcompositor.exe` before trusting a frame rate.
+- **SteamVR's compositor crashed once in three headless sessions**, in the GPU vendor's Direct3D
+  driver just after the desktop display re-enumerated (the likely cause; one occurrence). The
+  game does not stop when it does. Have the display awake before an unattended session, and
+  check `steamvr_running()` for `vrcompositor.exe` before trusting a frame rate.
 - **The camera readback prediction tool is not here.** The screenshot skill mentions `shotplan.py`, a
   SkyWright tool that predicts a camera readback per shot. Without it, compute the prediction from the
   contract in `skills/devbench-screenshots/references/camera-and-capture.md`.
