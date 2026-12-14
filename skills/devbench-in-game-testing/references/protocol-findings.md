@@ -104,6 +104,13 @@ Six lab launches on a minimal profile (vanilla plus Crash Logger, Address Librar
 - OBS layout reloads have put overlays off-canvas while rendering stats looked healthy. Reapply
   layout and inspect the first actual content. Output duration and frame time have differed;
   calibrate marks against the file rather than assuming a fixed offset.
+- With OBS 32.1.1 and obs-websocket 5.7.3 on 2026-12-14, the recording finished
+  but OBS timed out waiting for the websocket close handshake. Plugin shutdown
+  finished only when the client process exited. After checking ownership and
+  stopped outputs, disconnect the client before asking OBS to close. Restore
+  the selection only after confirming process exit. Closing the socket immediately
+  produced code 1006 (EOF) on a repeat. Waiting up to one second for the peer
+  produced code 1000 and the application exited normally.
 - A second client did not inherit the first client's in-memory recording/mark ownership.
   Keep one owner or implement an explicit, tested transfer; an attach is not a transfer.
 - A driver crash has left OBS recording and prevented the next start. Cleanup must stop/preserve

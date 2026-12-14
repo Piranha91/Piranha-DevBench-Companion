@@ -266,11 +266,44 @@ class TestSessionSafety(Fixture):
         self.mock(db, "_new_crash_logs", return_value=([], []))
         self.mock(db, "_obs_user_state", return_value={})
         self.mock(db.time, "sleep")
-        close, stop = self.mock(db, "_post_close"), self.mock(db, "video_stop")
+        events = []
+        self.mock(db, "video_stop", side_effect=lambda: events.append("stop"))
+        ws.close.side_effect = lambda: events.append("disconnect")
+        self.mock(db, "_post_close", side_effect=lambda pid: events.append(("close", pid)))
+        proc.wait.side_effect = lambda timeout: events.append("wait")
         db.obs_close()
-        stop.assert_called_once()
-        close.assert_called_once_with(11)
-        proc.wait.assert_called_once()
+        self.assertEqual(events, ["stop", "disconnect", ("close", 11), "wait"])
+        self.assertIsNone(db._video["ws"])
+
+    def test_websocket_closes_after_peer_reply_or_timeout(self):
+        for replies in ([b"\x88\x02\x03\xe8", b""], [TimeoutError()]):
+            ws = db._ObsWs("localhost", 1)
+            sock = ws.sock = Mock()
+            sock.recv.side_effect = replies
+            ws.close()
+            self.assertEqual(sock.sendall.call_args.args[0][0], 0x88)
+            self.assertEqual(sock.recv.call_count, len(replies))
+            self.assertLessEqual(sock.settimeout.call_args.args[0], 1)
+            sock.close.assert_called_once()
+            self.assertEqual(sock.method_calls[-1][0], "close")
+
+    def test_obs_close_timeout_retains_recovery_without_a_stale_socket(self):
+        proc, ws = Mock(pid=11), Mock()
+        proc.poll.return_value = None
+        proc.wait.side_effect = subprocess.TimeoutExpired("obs", 1)
+        self.mock(db, "_video", dict(db._video, proc=proc, ws=ws, orig={"raw": {"Profile": "saved"}}))
+        self.mock(db, "_owned_obs", return_value=proc)
+        self.mock(db, "_obs_active", return_value=False)
+        self.mock(db, "_post_close")
+        clear = self.mock(db, "_obs_state_clear")
+        restore = self.mock(db, "_ini_set")
+        with self.assertRaisesRegex(db.HarnessError, "still running"):
+            db.obs_close(limit=1)
+        ws.close.assert_called_once()
+        self.assertIsNone(db._video["ws"])
+        self.assertIs(db._video["proc"], proc)
+        restore.assert_not_called()
+        clear.assert_not_called()
 
 
 class WorldState(Fixture):

@@ -3671,6 +3671,13 @@ class _ObsWs:
     def close(self):
         try:
             self._send_frame(0x8, struct.pack(">H", 1000))
+            # Let OBS finish the close handshake and close its end of TCP.
+            # An immediate local close logged abnormal EOF on 32.1.1.
+            deadline = time.monotonic() + 1
+            while (left := deadline - time.monotonic()) > 0:
+                self.sock.settimeout(left)
+                if not self.sock.recv(4096):
+                    break
         except OSError:
             pass
         try:
@@ -4458,7 +4465,13 @@ def obs_close(limit=45):
         _owned_obs(ws)
         if _obs_active(ws):
             raise HarnessError("OBS recording still active, leaving it alone")
-        _post_close(proc.pid)
+        # On OBS 32.1.1 (2026-12-14), plugin unload stalled until the
+        # driver exited with its websocket still open. Disconnect while
+        # the server can answer, before asking the application to exit.
+        ws.close()
+        _video["ws"] = ws = None
+        if proc.poll() is None:
+            _post_close(proc.pid)
         try:
             proc.wait(timeout=limit)
         except subprocess.TimeoutExpired as e:
