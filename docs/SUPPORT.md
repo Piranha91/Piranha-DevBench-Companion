@@ -9,19 +9,30 @@
    here, at the dates given. They are the reason the procedures say what they say. They are not a
    validation of this repository's copy.
 
-## Offline tests (2026-12-13)
+## Offline tests (2026-12-14)
 
-The new safeguards have **offline coverage only**. The live observations below used earlier
-code. The current [smoke driver](../skills/devbench-in-game-testing/scripts/smoke_driver.py)
-needs separate authorization and validation before use for measurements.
+On Windows 11 with CPython 3.15.2, the installed package passed
+`tools/run_offline_tests.py`. Of **248 unit tests, 241 passed and 7 skipped**.
+Six require retired lock-tool copies and one requires a caller's queue script.
+**All 40 offline self-checks passed.** The file guard recorded zero opens under
+this checkout's skills, houseCARL, SkyWright or SkySteward. The hold took 10.37
+minutes and peaked at 703 MB. Python reported resource warnings from the
+process-tree fixtures, including an unclosed reader. None of the nine named
+child processes remained after the suite.
+
+These fixtures cover failures that would be disruptive to provoke on a live machine.
+The [2026-12-14 validation](#session-safeguards-and-smoke-driver-2026-12-14)
+exercised a subset of the safeguards on a disposable flat-game configuration.
 
 | Area | What the fixtures exercise |
 |---|---|
-| Game ownership | Parent chain, missing loader, explicit PID, endpoint change, PID reuse, exit during waits and single-process shutdown. A disposable Python child exercises Windows handle checks. |
-| OBS | Existing and competing processes, local websocket ownership, active streams, unowned recordings, owned stop and close. No OBS application was run. |
+| Game ownership | Live parents, a verified loader lifetime, missing evidence, explicit PID, endpoint change, PID reuse, exit during waits and single-process shutdown. Disposable Python children exercise Windows handles. |
+| OBS | Existing and competing processes, local websocket ownership, active streams, unowned recordings, close handshake, shutdown order and timeout recovery. The offline suite uses stand-ins. |
 | State and evidence | Busy and unnamed scenes, rejected travel, wrong or changed cell, unreadable survival and landing, missing frame counts, ambiguous or closely spaced video marks. |
 | Recovery | Startup hashes, interrupted profile edits, damaged backups, explicit recovery, a competing lease and a driver's lease held through restoration. |
 | Driver and diagnostics | Successful orchestration, refusal before launch, missing version or positive control, failure during cleanup and failing optional adapter calls. |
+
+### Previous offline run (2026-12-13)
 
 On 2026-12-13, a fresh install on Windows 11 with CPython 3.15.2 passed
 `tools/run_offline_tests.py`. Of **244 unit tests, 237 passed and 7 skipped**. Six skips
@@ -101,6 +112,61 @@ uses only the standard library.
 
 ## Live validation from this repository
 
+### Session safeguards and smoke driver (2026-12-14)
+
+Windows 11, Skyrim SE 1.7.104 (Steam), SKSE64 2.3.1, DevBench 1.36.0,
+portable MO2 2.5.2, OBS 32.1.1 with obs-websocket 5.7.3, FFmpeg
+`n8.1.1-7-g3728de467d-20260519`. The installed [smoke driver](../skills/devbench-in-game-testing/scripts/smoke_driver.py)
+ran visibly under the game lock. A validation wrapper added process observation,
+game-only capture, profile snapshots and an interruption. The example itself
+restores the MO2 selection. Callers still own recording and profile-file recovery.
+
+**Two failures led to fixes.** On the first launch, SKSE exited before the health
+reply. The harness could verify neither readiness nor shutdown with the parent missing. An independent
+process trace identified the game for explicit attachment and shutdown. The
+harness now observes an SKSE child of the launched MO2 and checks that the game
+was created during the loader's recorded lifetime. On the next launch the
+loader lived about 253 ms. Its game started about 36 ms before loader exit.
+
+That second launch completed the world checks and recording, but OBS did not exit
+within 45 seconds. Its log showed a websocket close timeout. Plugin shutdown
+finished at driver exit. The saved selection was restored separately after exit. The harness now disconnects the checked websocket before asking OBS to
+exit. A bounded wait for the peer's response was added after the normal run.
+
+**The normal and interrupted checks both passed.** DevBench reported a Main Menu
+block with no loaded player, then acknowledged fresh travel with `queued: true`.
+The requested cell matched after settling, the player was alive, and both game
+time and the frame counter advanced. The profile had no unique enabled
+third-party plugin. The driver checked `Skyrim.esm` in a list of 80 plugins.
+The wrapper checked the selected profile and DevBench version separately.
+
+| Check | Normal run | Controlled interruption |
+|---|---|---|
+| End condition | Driver returned success | Wrapper raised `InterruptedError` during recording. Driver reported that error after cleanup |
+| Game-only capture | 16.9 s, 3840×2160 source | 13.7 s, same source |
+| File verification | Checked frames after 3 marks, confirmed both sides of 2 distinct transitions, skipped the final mark, +550 ms offset | Same checks and offset |
+| Recovery | Game quit in 2 s without force. MO2 and OBS exited | Same result. OBS logged a normal websocket close (1000) |
+
+The decoded frames showed the hall and stairs before the turn and wooden doors
+afterwards. Both native screenshots agreed with the recording in each run.
+No capture provider was registered. The native images included the HUD and
+carried degradation flags. The recording ended at the final mark, so there was no frame to check after it.
+
+The interrupted run also exercised a second process calling `select_profile`
+without a write target. The lease guard refused before profile validation.
+The first validation wrapper expected a fixture's lease purpose and reported
+failure despite the correct refusal. A repeat checked the real purpose and
+passed. No competing MO2 launch or abrupt process death was attempted.
+
+After both runs the MO2 settings file matched the startup digest, no lease or
+selection backup remained, and all four OBS selection keys matched. The wrapper
+separately restored MO2's changes to disabled entries and Skyrim's screenshot
+counter, verified all 19 profile file hashes and removed only byte-matched
+duplicates of the new screenshots from overwrite. Three existing plugin files
+had new timestamps with unchanged content. No save was requested.
+
+### Earlier flat-game validation (2026-12-04)
+
 **Done on one configuration, 2026-12-04:** Skyrim Special Edition `SkyrimSE.exe` 1.7.104 (Steam),
 DevBench 1.36.0, Mod Organizer 2.5.2 (a portable instance, launched through its SKSE shortcut), OBS
 Studio 32.1.1 with obs-websocket 5.7.3, Windows 11, CPython 3.15.2; a 3840x2160 borderless game with
@@ -111,8 +177,8 @@ game builds and other OBS versions are in the carried-over table.
 **The harness has changed since that validation.** Later on 2026-12-04 `launch()` gained the
 instance lease (one more PowerShell call, to read the shortcut before starting it), `teardown()`
 gained the lease release, and run logging became on by default through the bundled run log. The
-table below describes the harness as it was that morning; its selftest, capture and recording rows
-were not rerun on the changed harness.
+table below describes the harness as it was that morning. The evening check covered
+launch and teardown. The December 14 checks above used the installed example driver.
 
 **One launch on the changed harness, 2026-12-04 evening:** the same instance and profile, DevBench
 1.36.0 (the game build was not read again), under a game-launch hold from the installed lock tool.
@@ -229,15 +295,15 @@ of its prebuilt cache inside its own mod folder during these launches.
 | Component | What the source records | Status here |
 |---|---|---|
 | **Operating system** | Windows only. Launch goes through WMI and PowerShell; process and window handling use Windows APIs | Offline tests run on Windows 11 |
-| **Skyrim Special Edition** (flat) | Every dated measurement names `SkyrimSE.exe` 1.7.104 | Carried over; 1.7.104 (Steam) live-validated here 2026-12-04 |
+| **Skyrim Special Edition** (flat) | Every dated measurement names `SkyrimSE.exe` 1.7.104 | Carried over; 1.7.104 (Steam) live-validated here 2026-12-04 and 2026-12-14 |
 | **Anniversary Edition, GOG** | DevBench treats SE and AE as one flat runtime on port 8920. The source records no measurement that names an AE or GOG build | **Unverified** |
 | **Skyrim VR** | Not established in the source: its defaults assumed the flat game, and the minimize-on-launch finding excludes VR | **Headless only, one configuration** (1.4.15 on SteamVR 2.19.6's null driver, 2026-12-07, above): select it with `configure(runtime="vr")`. The same game also ran through OpenComposite Unleashed 5.0.6 on an OpenXR simulator, set up outside the harness (above). A session with a real headset, OBS recording and `selftest.py` on VR are unmeasured |
 | **Skyrim LE** | Not supported by DevBench as documented | Unsupported |
-| **DevBench** | API reference transcribed and measured at 1.16.1 (2026-09-05), re-checked at 1.32.0 (2026-10-28); checked in depth at 1.36.0 (2026-11-13); 1.39.0 passed a smoke (2026-11-23). Per-frame node recording was exercised on VR with 1.39.0 (2026-12-07); the `actor` node and run-in-place calls added in 1.34–1.39 are untested. Port discovery from the `%LOCALAPPDATA%` mirror needs 1.18.1+ | Carried over; 1.36.0 live-validated here 2026-12-04. `GET /api/tools` on the installed version is the authority |
-| **Mod Organizer 2** | Profile helpers written against 2.5.2 behaviour (it re-enables a disabled plugin that an enabled plugin needs). Launch is through an MO2 shortcut (`.lnk`), started outside the caller's job object | Carried over; launch, profile selection and its restoration live-validated here on 2.5.2, 2026-12-04 |
-| **SKSE** | Required by DevBench; no version recorded in the source | Unrecorded |
-| **OBS Studio** | Written against OBS 32.1.1 and obs-websocket 5.7.3 (read 2026-09-03). obs-websocket 5 is bundled with OBS 28 and later; no version other than 32.1.1 is recorded as run | Live-validated here on 32.1.1 with obs-websocket 5.7.3, 2026-12-04; other versions unverified |
-| **FFmpeg** | Required to read frames and verify marks; no version recorded | Unrecorded |
+| **DevBench** | API reference transcribed and measured at 1.16.1 (2026-09-05), re-checked at 1.32.0 (2026-10-28); checked in depth at 1.36.0 (2026-11-13); 1.39.0 passed a smoke (2026-11-23). Per-frame node recording was exercised on VR with 1.39.0 (2026-12-07); the `actor` node and run-in-place calls added in 1.34–1.39 are untested. Port discovery from the `%LOCALAPPDATA%` mirror needs 1.18.1+ | Carried over; 1.36.0 live-validated here 2026-12-04 and 2026-12-14. `GET /api/tools` on the installed version is the authority |
+| **Mod Organizer 2** | Profile helpers written against 2.5.2 behaviour (it re-enables a disabled plugin that an enabled plugin needs). Launch is through an MO2 shortcut (`.lnk`), started outside the caller's job object | Carried over; launch, profile selection and its restoration live-validated here on 2.5.2, 2026-12-04 and 2026-12-14 |
+| **SKSE** | Required by DevBench | SKSE64 2.3.1 on Skyrim SE (2026-12-14) |
+| **OBS Studio** | Written against OBS 32.1.1 and obs-websocket 5.7.3 (read 2026-09-03). obs-websocket 5 is bundled with OBS 28 and later; no version other than 32.1.1 is recorded as run | Live-validated here on 32.1.1 with obs-websocket 5.7.3, 2026-12-04 and 2026-12-14. Other versions unverified |
+| **FFmpeg** | Required to read frames and verify marks | `n8.1.1-7-g3728de467d-20260519` (2026-12-14) |
 | **Capture hardware** | Defaults suit one machine: a 3840x2160 game encoded at 1920x1080 with `nvenc_hevc` (NVIDIA). `x264` is the encoder that works anywhere | Set `video.canvas` and `video.rec_encoder` for your machine |
 
 ## Known limitations
@@ -251,9 +317,9 @@ of its prebuilt cache inside its own mod folder during these launches.
   and a local IPv4 TCP connection. Recovery after driver exit is manual.
 - **A launch needs every Mod Organizer closed**, including one that belongs to another instance.
   `launch()` refuses otherwise; see the autopilot skill's protocol findings.
-- **The instance lease is cooperative.** The 2026-12-04 check covered one live lease.
-  Other programs can bypass the lease. The new per-edit guards, racing launches and a
-  driver dying while MO2 runs still need live validation.
+- **The instance lease is cooperative.** A second process's profile request was
+  refused during a live session. Other programs can bypass the lease. Racing launches
+  and a driver dying while MO2 runs still need live validation.
 - **The machine lock orders only the sessions that call it**, and only those that call the same
   copy's queue: every copy of `idle_lock.py` from this collection shares one per-user folder, but an
   older copy kept elsewhere with its own queue folder is a separate queue until it is replaced.

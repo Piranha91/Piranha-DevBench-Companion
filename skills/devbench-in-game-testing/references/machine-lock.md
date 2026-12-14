@@ -106,9 +106,11 @@ python idle_lock.py lease status
 started. Exit 3 with one sentence means another running process has the instance.
 
 The 2026-12-04 live check observed one real Mod Organizer lease, refusal of a second
-command-line take, and release after exit. Two real racing launches and a driver dying
-while Mod Organizer runs still need live checks. The repository's dated record is in
-`docs/SUPPORT.md`. The 2026-12-13 changes have offline coverage only.
+command-line take, and release after exit. On 2026-12-14 a second process called
+`select_profile` without a target during a running game. The lease guard refused
+before profile validation or writing. The first driver retained its lease through
+selection restoration and then released it. Two real racing launches and a driver
+dying while Mod Organizer runs still need live checks. See `docs/SUPPORT.md`.
 
 `select_profile`, `set_arm`, `restore_plugins`, `restore_loadorder`, `quiet_popups` and
 `quiet_vanity` use the same lease

@@ -818,8 +818,9 @@ def lease_instance(instance, purpose="dbharness.launch"):
 
     Postcondition: the lease file names this process as a running owner; otherwise HarnessError, naming the
     owner that has it. Cooperative: it stops only a tool that asks (launch() here, or `idle_lock.py lease take`).
-    (Verified with stand-ins and around one real Mod Organizer launch on 2026-12-04.
-    The profile write guards added 2026-12-13 have offline coverage only.)"""
+    (Verified with stand-ins and a live launch on 2026-12-04. On 2026-12-14 a
+    second process's select_profile call was refused by the lease while MO2
+    2.5.2 and Skyrim SE 1.7.104 with DevBench 1.36.0 were running.)"""
     tool = _lock_tool()
     if tool is None:
         return None

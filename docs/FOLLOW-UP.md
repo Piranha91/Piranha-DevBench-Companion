@@ -12,13 +12,13 @@ the fork's copy is removed in part C.
 
 ## Validation after the 2026-12-13 safeguards
 
-- [ ] With explicit approval for a disposable configuration, run the
+- [x] Run the
       [one-launch example](../skills/devbench-in-game-testing/references/unattended-driver.md#one-launch-example)
-      normally and through an interruption. Check that the SKSE loader is observable in the
-      process chain, the menu and travel acknowledgements match the installed version, and all
-      edited files and owned processes are accounted for. Record refusals separately.
-- [ ] Exercise OBS websocket ownership and restoration during an authorized capture. Inspect
-      the verified transitions and skipped marks against the actual file.
+      on an approved disposable profile, normally and with a controlled interruption (2026-12-14).
+      Verify the SKSE process chain, menu and travel replies, shutdown and file restoration.
+      [Live results and initial failures](SUPPORT.md#session-safeguards-and-smoke-driver-2026-12-14).
+- [x] Exercise OBS websocket ownership, game-only recording and selection restoration.
+      Inspect decoded frames and account for checked transitions and skipped marks (2026-12-14).
 - [ ] Recheck approved consumers before rollout. Live game self-tests now take
       `--game-pid PID`. Calling `teardown()` from another process requires a separately
       authorized attachment. OBS remains with its launching process.
@@ -267,7 +267,8 @@ Do this last, after parts A and B, in one change so the fork's guards pass.
       of a WSL launcher separately.
 - [x] Replace the run-log test's fixed delay with acknowledgement of both held process handles.
 - [ ] Exercise racing real MO2 drivers and a driver exiting during a session. The cooperative
-      lease was checked once on 2026-12-04. The new profile write guards have offline coverage.
+      lease refused a second profile request during a live session on 2026-12-14. The
+      controlled interruption allowed cleanup to run. Abrupt driver loss remains open.
 
 ## Follow-ups transferred on 2026-12-05
 

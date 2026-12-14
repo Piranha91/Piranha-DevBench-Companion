@@ -42,9 +42,12 @@ For interrupted restoration, preserve the startup SHA-256 and follow the
 [recovery procedure](harness-operations.md#preflight-and-profile-helpers).
 
 [The driver tests](../scripts/test_smoke_driver.py) exercise the real harness with temporary
-profiles, fixture replies and simulated application boundaries. As of 2026-12-13 this
-driver still needs an authorized live smoke run. Add the camera, recording and evidence
-checks your task calls for before relying on it for a measurement.
+profiles, fixture replies and simulated application boundaries. On 2026-12-14 the
+installed example ran on Skyrim SE 1.7.104, DevBench 1.36.0 and MO2 2.5.2.
+A validation wrapper added game capture, a controlled exception while recording
+and separate restoration of changes to the profile's mod list and screenshot index.
+The example alone does none of those three things. Add the camera, recording and
+evidence checks your task calls for before relying on it for a measurement.
 
 ## The rules
 

@@ -2,7 +2,7 @@
 
 Third-party AI skills and automation helpers for Skyrim testing with DevBench and Mod Organizer 2.
 
-**Status as of 2026-12-13.** On 2026-12-04 the harness launched, drove, recorded and restored Skyrim Special Edition 1.7.104 with DevBench 1.36.0, Mod Organizer 2.5.2 and OBS 32.1.1 on Windows 11. One later launch exercised the instance lease and default logger. On 2026-12-07 Skyrim VR 1.4.15 with DevBench 1.39.0 ran headlessly. Real headset use remains unverified. The new session safeguards and example driver have offline coverage only. See the [dated support record](docs/SUPPORT.md) and [open work](docs/FOLLOW-UP.md).
+**Status as of 2026-12-14.** The installed example driver completed a fresh-game run and cleaned up after a controlled interruption on Skyrim Special Edition 1.7.104 with DevBench 1.36.0 and Mod Organizer 2.5.2 on Windows 11. A validation wrapper recorded the game with OBS 32.1.1 and checked the footage and restored settings. Headless Skyrim VR 1.4.15 with DevBench 1.39.0 was last checked on 2026-12-07. Real headset use remains unverified. See the [dated support record](docs/SUPPORT.md) and [open work](docs/FOLLOW-UP.md).
 
 ## Getting started
 
