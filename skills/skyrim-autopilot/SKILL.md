@@ -41,8 +41,10 @@ before a new run. Never substitute the hash of a leftover backup for the startup
 
 Use `launch(shortcut, expected_instance=instance)` for the approved MO2/SKSE shortcut.
 The returned PID is Mod Organizer's. In the same driver, `wait_ready()` and `health_check()`
-bind the game to the launch by process ancestry, creation time and runtime. If an intermediate
-loader has exited, the harness may refuse that link. Use `attach_game(pid)` only for an
+bind the game to the launch by process ancestry, creation time and runtime. An SKSE loader
+can exit before the first health reply. The harness can verify that link if it observed the
+loader's lifetime and the game was created within it. A missing link still causes a
+refusal. Use `attach_game(pid)` only for an
 independently identified, explicitly authorized game. See the
 [one-launch example](../devbench-in-game-testing/references/unattended-driver.md#one-launch-example).
 

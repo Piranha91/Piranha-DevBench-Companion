@@ -46,8 +46,12 @@ established to remove the game's modal wait. Confirm prompt removal in game on a
 Select the runtime with `configure`. Use `launch(shortcut, expected_instance=instance)` to
 check the shortcut target before creation. Its PID belongs to Mod Organizer. In that same
 driver, `wait_ready` or `health_check` links DevBench's game PID, executable and VR flag to
-the Windows process and its ancestry. If an intermediate launcher has already exited, that
-link can be impossible to establish. Stop and verify the intended instance independently.
+the Windows process and its ancestry. SKSE may exit before DevBench answers. During
+startup the harness watches for an SKSE loader started directly by this Mod Organizer.
+It can link an exited loader to its direct child only if Windows recorded the game's
+creation within that loader's lifetime and the same Mod Organizer is still running.
+If the observer misses the loader and live ancestry is missing, the harness refuses.
+Stop and verify the intended instance independently.
 For an operator-approved attachment, pass the independently confirmed **game** PID to
 `attach_game(pid)`. Never fill it from the server's own reply alone.
 

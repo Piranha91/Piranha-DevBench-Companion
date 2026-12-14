@@ -51,6 +51,9 @@ class _LeaseHome(unittest.TestCase):
     """Each test gets a scratch lock home, so no lease is written to the machine's own."""
 
     def setUp(self):
+        watch = patch.object(db, "_start_loader_watch")
+        watch.start()
+        self.addCleanup(watch.stop)
         session = patch.object(db, "_session", {})
         session.start()
         self.addCleanup(session.stop)

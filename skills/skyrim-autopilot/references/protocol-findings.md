@@ -6,6 +6,10 @@ Exact instance-specific evidence stays in the project's research corpus; earlier
 
 ## Profiles and fresh state
 
+- The SKSE loader exited before the first successful health read on Skyrim SE with
+  DevBench 1.36.0 and MO2 2.5.2 (2026-12-14). Checking only live parents refused
+  both readiness and shutdown. Observe the loader while it runs and read its creation
+  and exit times on the same handle. A parent PID alone can be reused.
 - MO2 has overwritten active-profile edits from memory and re-sorted both enabled and disabled
   entries on exit. Inspect all three list files after a launch; preserve the intended baseline.
 - A newly added plugin omitted from `loadorder.txt` failed to participate. A disabled patch

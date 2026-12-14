@@ -38,6 +38,7 @@ class SmokeDriver(unittest.TestCase):
                               plugin="Control.esp", out=str(root / "run"), execute=True)
         self.replace(db, "_cfg", dict(db._cfg))
         self.replace(db, "_session", {})
+        self.watch = self.replace(db, "_start_loader_watch")
         self.replace(db, "_backup_hashes", {})
         self.replace(db, "_RUNLOG", None)
         self.replace(db, "_exe_running", return_value=[])
@@ -81,6 +82,7 @@ class SmokeDriver(unittest.TestCase):
 
     def test_lifecycle(self):
         real_restore = smoke.restore
+        self.addCleanup(self.watch.assert_called_once_with, self.table[1000])
 
         def check_lease(*args):
             self.assertTrue(db._driver_holds(self.args.instance))

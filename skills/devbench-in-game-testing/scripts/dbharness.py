@@ -432,7 +432,7 @@ def health(timeout=10):
 _session = {}
 
 
-def _process_identity(pid, *, terminate=None):
+def _process_identity(pid, *, terminate=None, observe=None):
     """Read pid, creation ticks, image and parent from one live Windows handle.
     Return None only for an exited process. Force only on that same checked handle."""
     import ctypes as ct
@@ -464,6 +464,8 @@ def _process_identity(pid, *, terminate=None):
             raise HarnessError(f"cannot establish identity of pid {pid}")
         identity = {"pid": pid, "created": times[0].value, "exe": os.path.basename(path.value),
                     "parent": info[5]}
+        if observe is not None:
+            observe(k, h, identity)
         if terminate is not None:
             if identity != terminate:
                 raise HarnessError(f"pid {pid} changed identity before termination")
@@ -474,8 +476,88 @@ def _process_identity(pid, *, terminate=None):
         k.CloseHandle(h)
 
 
+_SKSE_LOADERS = {"skse64_loader.exe", "sksevr_loader.exe"}
+
+
+def _loader_pids(parent):
+    """Candidate SKSE children only. A snapshot never proves process identity."""
+    import ctypes as ct
+    from ctypes import wintypes as wt
+
+    class Entry(ct.Structure):  # PROCESSENTRY32W
+        _fields_ = [("size", wt.DWORD), ("usage", wt.DWORD), ("pid", wt.DWORD),
+                    ("heap", ct.c_size_t), ("module", wt.DWORD), ("threads", wt.DWORD),
+                    ("parent", wt.DWORD), ("priority", wt.LONG), ("flags", wt.DWORD),
+                    ("exe", wt.WCHAR * 260)]
+
+    k = ct.WinDLL("kernel32", use_last_error=True)
+    k.CreateToolhelp32Snapshot.restype = wt.HANDLE
+    snapshot = k.CreateToolhelp32Snapshot(2, 0)  # TH32CS_SNAPPROCESS
+    if snapshot == wt.HANDLE(-1).value:
+        raise ct.WinError(ct.get_last_error())
+    try:
+        entry = Entry()
+        entry.size = ct.sizeof(entry)
+        found = []
+        more = k.Process32FirstW(wt.HANDLE(snapshot), ct.byref(entry))
+        while more:
+            if entry.parent == parent and entry.exe.casefold() in _SKSE_LOADERS:
+                found.append(entry.pid)
+            more = k.Process32NextW(wt.HANDLE(snapshot), ct.byref(entry))
+        return found
+    finally:
+        k.CloseHandle(wt.HANDLE(snapshot))
+
+
+def _watch_loader(launcher, evidence, timeout=300):
+    """Retain a short-lived loader's exact lifetime from one Windows handle.
+
+    The SE loader exited before the first health reply on 2026-12-14. Missing
+    the loader still requires live ancestry or an explicit attach_game(pid).
+    """
+    import ctypes as ct
+
+    deadline = time.monotonic() + timeout
+
+    def active():
+        return (_session.get("loader_watch") is evidence and not _session.get("game")
+                and time.monotonic() < deadline)
+
+    def observe(k, handle, identity):
+        if (identity["exe"].casefold() not in _SKSE_LOADERS or identity["parent"] != launcher["pid"]
+                or identity["created"] < launcher["created"]
+                or _process_identity(launcher["pid"]) != launcher):
+            return
+        while active():
+            status = k.WaitForSingleObject(handle, 100)
+            if status == 258:  # WAIT_TIMEOUT
+                continue
+            times = [ct.c_ulonglong() for _ in range(4)]
+            if status == 0 and k.GetProcessTimes(handle, *(ct.byref(t) for t in times)):
+                if times[0].value == identity["created"] and times[1].value > identity["created"]:
+                    evidence["loader"] = dict(identity, exited=times[1].value)
+            return
+
+    try:
+        while active() and "loader" not in evidence:
+            for pid in _loader_pids(launcher["pid"]):
+                _process_identity(pid, observe=observe)
+            if "loader" not in evidence:
+                time.sleep(0.04)
+    except (OSError, HarnessError) as e:
+        evidence["error"] = str(e)
+
+
+def _start_loader_watch(launcher):
+    import threading
+    evidence = {}
+    _session["loader_watch"] = evidence
+    threading.Thread(target=_watch_loader, args=(launcher, evidence), daemon=True,
+                     name="DevBench SKSE observer").start()
+
+
 def _descendant(game, launcher):
-    """Check each parent while it exists. An exited intermediate is inconclusive."""
+    """Require live ancestry or a verified SKSE lifetime spanning creation of the game."""
     child = game
     seen = set()
     while child and child["pid"] not in seen:
@@ -485,6 +567,13 @@ def _descendant(game, launcher):
         if not child["parent"] or child["created"] < launcher["created"]:
             break
         parent = _process_identity(child["parent"])
+        if not parent and child is game and launcher == _session.get("launcher"):
+            loader = _session.get("loader_watch", {}).get("loader")
+            return bool(loader and loader["pid"] == game["parent"]
+                        and loader["exe"].casefold() in _SKSE_LOADERS
+                        and loader["parent"] == launcher["pid"]
+                        and launcher["created"] <= loader["created"] <= game["created"] < loader["exited"]
+                        and _process_identity(launcher["pid"]) == launcher)
         if not parent or parent["created"] > child["created"]:
             break
         child = parent
@@ -920,6 +1009,7 @@ def launch(shortcut=None, watch=None, *, expected_instance=None):
             _session.update(lease=None if enclosing_lease else lease, launcher=_process_identity(pid))
             if not _session["launcher"] or _session["launcher"]["exe"].casefold() != "modorganizer.exe":
                 raise HarnessError(f"cannot verify launched Mod Organizer pid {pid}")
+            _start_loader_watch(_session["launcher"])
         w = dict(launch_window(watch), pid=pid, instanceLease=lease)
         if "error" in w:
             op.run.note(w["error"])

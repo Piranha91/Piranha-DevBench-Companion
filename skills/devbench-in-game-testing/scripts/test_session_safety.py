@@ -64,6 +64,65 @@ class TestSessionSafety(Fixture):
             db.teardown()
         self.post.assert_not_called()
 
+    def test_only_a_proved_loader_lifetime_can_bridge_a_missing_parent(self):
+        game = dict(GAME, parent=23)
+        loader = dict(pid=23, parent=12, exe="skse64_loader.exe", created=65, exited=105)
+        table = {12: LAUNCHER, 73: game}
+        self.mock(db, "_process_identity", side_effect=table.get)
+        evidence = {}
+        db._session.update(launcher=LAUNCHER, loader_watch=evidence)
+        for changed in (dict(exited=99), dict(exited=100), dict(created=101), dict(created=49),
+                        dict(parent=11), dict(pid=24), dict(exe="other.exe")):
+            evidence["loader"] = dict(loader, **changed)
+            with self.subTest(changed=changed), self.assertRaisesRegex(db.HarnessError, "cannot link"):
+                db._bind_endpoint(HEALTH)
+        evidence["loader"] = loader
+        table[23] = dict(loader, created=110)
+        with self.assertRaisesRegex(db.HarnessError, "cannot link"):
+            db._bind_endpoint(HEALTH)
+        del table[23]
+        table[12] = dict(LAUNCHER, created=45)
+        with self.assertRaisesRegex(db.HarnessError, "cannot link"):
+            db._bind_endpoint(HEALTH)
+        table[12] = LAUNCHER
+        self.assertEqual(db.wait_ready()["pid"], game["pid"])
+        self.assertEqual(db._session["game"], game)
+
+    @unittest.skipUnless(os.name == "nt", "real Windows process handles")
+    def test_short_lived_child_observed_until_exit_on_one_handle(self):
+        launcher = db._process_identity(os.getpid())
+        evidence = {}
+        db._session.update(launcher=launcher, loader_watch=evidence)
+        with subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE) as proc:
+            try:
+                child = db._process_identity(proc.pid)
+                self.mock(db, "_SKSE_LOADERS", {child["exe"].casefold()})
+                self.assertIn(proc.pid, db._loader_pids(os.getpid()))
+                # Release the stand-in only once its handle is open.
+                identity = db._process_identity
+
+                def inspect(pid, *, observe=None):
+                    if observe is None:
+                        return identity(pid)
+
+                    def release(k, h, row):
+                        proc.stdin.write(b"\n")
+                        proc.stdin.flush()
+                        observe(k, h, row)
+
+                    return identity(pid, observe=release)
+
+                self.mock(db, "_loader_pids", return_value=[proc.pid])
+                self.mock(db, "_process_identity", side_effect=inspect)
+                db._watch_loader(launcher, evidence, timeout=5)
+                self.assertEqual(proc.wait(timeout=2), 0)
+                lifetime = evidence["loader"].copy()
+                self.assertGreater(lifetime.pop("exited"), child["created"])
+                self.assertEqual(lifetime, child)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+
     def test_recorded_exit_ends_boot_and_cell_waits_without_another_request(self):
         db._session.update(game=GAME)
         self.mock(db, "_process_identity", return_value=None)
