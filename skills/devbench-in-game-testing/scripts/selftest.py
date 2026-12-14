@@ -818,10 +818,6 @@ def video_live(args):
                lambda: db.video_start(out, label="selftest", hook_limit=3,
                                       allow_display=True, require_capture=False))
     if st is None:
-        try:
-            db.obs_close()
-        except Exception as e:  # noqa: BLE001
-            report("obs-close-after-failed-start", "FAIL", repr(e))
         return
     if st.get("mode") == "none":
         report("no-capture-is-reported-not-hidden", "PASS", "mode: none in the start record")

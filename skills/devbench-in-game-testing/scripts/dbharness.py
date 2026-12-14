@@ -3346,7 +3346,7 @@ _video = {
     "scene": "devbench", "exe_match": "SkyrimSE.exe", "ffmpeg": None,
     "window_match": None, "anti_cheat_hook": True,
     "canvas": None, "output": None, "rec_encoder": None,
-    "proc": None, "ws": None, "orig": None, "marks": [], "mark_log": None,
+    "proc": None, "ws": None, "recording_ws": None, "orig": None, "marks": [], "mark_log": None,
     "mark_n": 0, "out_dir": None, "started": None, "capture": None,
     "orig_override": None, "launched_at": None, "crashes_before": None,
     "policy": None, "config_loaded": False, "obs_found": None,
@@ -3616,7 +3616,7 @@ def _harness_config():
     if not p or not os.path.exists(p):
         return {}
     try:
-        return (json.load(open(p, encoding="utf-8-sig")) or {}).get("video") or {}
+        return (json.loads(Path(p).read_text(encoding="utf-8-sig")) or {}).get("video") or {}
     except (OSError, ValueError):
         return {}
 
@@ -3855,7 +3855,7 @@ def _ws_settings():
     the keys are the plugin's own (Config.cpp 5.7.3)."""
     p = _video["ws_config"] or _obs_appdata("plugin_config", "obs-websocket", "config.json")
     try:
-        c = json.load(open(p, encoding="utf-8-sig"))
+        c = json.loads(Path(p).read_text(encoding="utf-8-sig"))
     except (OSError, ValueError) as e:
         raise HarnessError(f"cannot read obs-websocket config {p}: {e}")
     port = _video["port"] or c.get("server_port") or 4455
@@ -3867,7 +3867,7 @@ def _ws_settings():
 
 def _ini_read(path):
     try:
-        return open(path, encoding="utf-8-sig").read()
+        return Path(path).read_text(encoding="utf-8-sig")
     except OSError:
         return None
 
@@ -3890,7 +3890,7 @@ def _ini_set(path, section, key, value):
     keeping the BOM OBS writes and every other line as it was; asserts the
     re-read. This is how the harness configures its own profile and puts
     the user's last-used entries back: OBS reads these files at launch."""
-    raw = open(path, "rb").read()
+    raw = Path(path).read_bytes()
     bom = raw.startswith(b"\xef\xbb\xbf")
     text = raw.decode("utf-8-sig")
     nl = "\r\n" if "\r\n" in text else "\n"
@@ -3916,7 +3916,7 @@ def _ini_set(path, section, key, value):
             out.append(f"{key}={value}")
         else:
             out += ["", f"[{section}]", f"{key}={value}"]
-    open(path, "wb").write((b"\xef\xbb\xbf" if bom else b"") + nl.join(out).encode("utf-8"))
+    Path(path).write_bytes((b"\xef\xbb\xbf" if bom else b"") + nl.join(out).encode("utf-8"))
     got = _ini_get(_ini_read(path), section, key)
     if got != str(value):
         raise HarnessError(f"{path}: [{section}] {key} did not take (reads {got!r})")
@@ -3961,19 +3961,14 @@ _OBS_STATE = os.path.join(os.environ.get("LOCALAPPDATA") or tempfile.gettempdir(
 
 def _obs_state_read():
     try:
-        return json.load(open(_OBS_STATE, encoding="utf-8"))
+        return json.loads(Path(_OBS_STATE).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
 
 
 def _obs_state_write(state):
-    """Persist what obs_close() needs across PROCESSES: the crash-log
-    baseline, when OBS was launched, and the user's own profile pair. The
-    process that launches OBS is often not the one that closes it (a run
-    script starts the recording, a teardown script ends the session), and a
-    baseline held only in memory made obs_close refuse the restore over a
-    crash log from four hours before the session — twice (2026-09-01,
-    2026-09-03)."""
+    """Keep the crash baseline and restoration details for manual recovery.
+    This file is never authority to control an existing OBS process."""
     os.makedirs(os.path.dirname(_OBS_STATE), exist_ok=True)
     tmp = _OBS_STATE + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
@@ -4222,8 +4217,38 @@ def _ws_or_fail():
     return ws
 
 
+def _owned_obs(ws=None):
+    """The original Popen handle must still be live and own the local websocket."""
+    proc = _video.get("proc")
+    if not proc or proc.poll() is not None or _pids_of("obs64.exe") != [proc.pid]:
+        raise HarnessError("cannot establish exclusive ownership of OBS, leaving it alone")
+    if ws is not None:
+        try:
+            peer, local = ws.sock.getpeername(), ws.sock.getsockname()
+            if len(peer) != 2 or len(local) != 2:
+                raise HarnessError("the OBS ownership check requires a local IPv4 websocket")
+            rows = subprocess.run(["netstat", "-ano", "-p", "tcp"], capture_output=True,
+                                  text=True, timeout=10, check=True).stdout.splitlines()
+        except (OSError, subprocess.SubprocessError, AttributeError) as e:
+            raise HarnessError(f"cannot identify the OBS websocket: {e}") from e
+        addresses = [f"{ip}:{port}" for ip, port in (peer, local)]
+        if (not any(len(parts) == 5 and parts[1:3] == addresses and parts[-1] == str(proc.pid)
+                    for parts in map(str.split, rows)) or proc.poll() is not None):
+            raise HarnessError("websocket does not belong to the launched OBS process")
+    return proc
+
+
+def _obs_active(ws):
+    if ws.request("GetStreamStatus").get("outputActive") is not False:
+        raise HarnessError("OBS stream active or unknown, leaving OBS alone")
+    active = ws.request("GetRecordStatus").get("outputActive")
+    if not isinstance(active, bool):
+        raise HarnessError("unknown OBS recording state")
+    return active
+
+
 def obs_launch(profile=None, collection=None, minimize=True, limit=60):
-    """Start OBS (or attach to a running one) and return an identified
+    """Start OBS (or reuse our own process) and return an identified
     websocket. With profile/collection given, ASSERTS OBS is on them.
     Refuses to touch an OBS that is already recording or streaming. Records
     the user's own last-used profile/collection so obs_close() can put them
@@ -4239,48 +4264,16 @@ def obs_launch(profile=None, collection=None, minimize=True, limit=60):
             "WebSocket Server Settings) or set the key with OBS closed, and retry. This "
             "module does not edit another program's config on its own.")
     ws = _video["ws"]
-    if ws is not None:
-        try:
-            ws.request("GetVersion")
-        except (OSError, ObsError):
-            _video["ws"] = ws = None
-    if ws is None and _pids_of("obs64.exe"):
-        try:
+    deadline = time.monotonic() + limit
+    if _video.get("proc") is not None:
+        proc = _owned_obs()
+        if ws is None:
             ws = obs_connect()
-        except OSError as e:
-            raise HarnessError(f"OBS is running but ws://{_video['host']}:{port} "
-                               f"does not answer ({e!r}) — an OBS started before "
-                               "the websocket server was enabled? Close and retry.")
-        # Attaching: the baseline belongs to whoever launched this OBS. Take
-        # the state file a previous process wrote; failing that, start one
-        # from the process's own start time, so a crash log older than that
-        # can never be blamed on this session.
-        _obs_session_adopt()
-        if _video["orig"] is None:
-            _video["orig"] = _first_contact_state()
-        started = _process_start("obs64.exe")
-        if (_video.get("launched_at") is not None and started is not None
-                and _video["launched_at"] < started - 5.0):
-            # the state file predates the running OBS: a different instance's
-            # session (a crashed run, a hand relaunch) — start over from this one
-            _video["crashes_before"] = None
-            _video["launched_at"] = None
-        if _video["crashes_before"] is None or _video.get("launched_at") is None:
-            _obs_session_begin(_video.get("launched_at") or started or time.time(),
-                               _video["orig"], _video["crashes_before"])
-        rs = ws.request("GetRecordStatus")
-        ss = ws.request("GetStreamStatus")
-        if rs.get("outputActive") or ss.get("outputActive"):
-            raise HarnessError("OBS is already recording/streaming — not touching it")
-        if profile and ws.request("GetProfileList")["currentProfileName"] != profile:
-            ws.request("SetCurrentProfile", {"profileName": profile})
-        if collection and (ws.request("GetSceneCollectionList")
-                           ["currentSceneCollectionName"] != collection):
-            # Never switch collections live: unloading one over the websocket
-            # crashed OBS 32.1.1 in a text-source destructor (2026-09-03).
-            raise HarnessError(f"OBS is running on another scene collection; close it "
-                               f"and let the harness launch it on {collection!r}")
-    elif ws is None:
+    else:
+        if _pids_of("obs64.exe") or ws is not None:
+            raise HarnessError("OBS is already running outside this driver, close it before launching")
+        if os.path.exists(_OBS_STATE):
+            raise HarnessError(f"unresolved OBS recovery file: {_OBS_STATE}, check it before starting OBS")
         exe = _obs_exe()                  # raises, naming the download, when absent
         if _video["orig"] is None:
             _video["orig"] = _first_contact_state()
@@ -4294,10 +4287,14 @@ def obs_launch(profile=None, collection=None, minimize=True, limit=60):
             args += ["--collection", collection]
         if minimize:
             args.append("--minimize-to-tray")
-        proc = subprocess.Popen(args, cwd=os.path.dirname(exe))
+        try:
+            proc = subprocess.Popen(args, cwd=os.path.dirname(exe))
+        except OSError:
+            _obs_state_clear()
+            raise
         _video["proc"] = proc
-        t0, last = time.time(), None
-        while time.time() - t0 < limit:
+        last = None
+        while time.monotonic() < deadline:
             if proc.poll() is not None:
                 raise HarnessError(f"OBS exited at once (code {proc.returncode}); "
                                    "another instance, or a dialog?")
@@ -4313,8 +4310,10 @@ def obs_launch(profile=None, collection=None, minimize=True, limit=60):
             raise HarnessError(f"OBS did not answer on ws://{_video['host']}:{port} "
                                f"within {limit}s ({last!r}); is it showing a dialog "
                                "(missing files, an update)? Look at the screen.")
-    v, t0, last = None, time.time(), None
-    while time.time() - t0 < limit:
+    _owned_obs(ws)
+    _video["ws"] = ws
+    v, last = None, None
+    while time.monotonic() < deadline:
         try:
             v = ws.request("GetVersion")
             break
@@ -4322,13 +4321,14 @@ def obs_launch(profile=None, collection=None, minimize=True, limit=60):
             if e.code != 207:                 # NotReady: loading, or a dialog
                 raise
             last = e
-            for pid in _pids_of("obs64.exe"):
-                for t in _dismiss_crash_dialog(pid):
-                    _video.setdefault("notes", []).append(f"dismissed '{t}' -> normal launch")
+            for t in _dismiss_crash_dialog(_owned_obs().pid):
+                _video.setdefault("notes", []).append(f"dismissed '{t}' -> normal launch")
             time.sleep(1.0)
     if v is None:
         raise HarnessError(f"OBS answered but stayed 'not ready' for {limit}s ({last}); "
                            "a dialog on screen, or a stuck collection load")
+    if _obs_active(ws):
+        raise HarnessError("OBS already recording, leaving it alone")
     if profile:
         cur = ws.request("GetProfileList")["currentProfileName"]
         if cur != profile:
@@ -4339,52 +4339,49 @@ def obs_launch(profile=None, collection=None, minimize=True, limit=60):
         if cur != collection:
             raise HarnessError(f"OBS is on scene collection {cur!r}, not "
                                f"{collection!r} — run video_setup() first")
-    _video["ws"] = ws
     _video["version"] = {"obs": v.get("obsVersion"), "ws": v.get("obsWebSocketVersion"),
                          "rpc": v.get("rpcVersion")}
     return ws
 
 
 def obs_close(limit=45):
-    """Stop any recording, close OBS gracefully (WM_CLOSE, never a kill — a
-    killed OBS loses unsaved config), then put the user's last-used
-    profile/collection back IN user.ini and ASSERT: OBS exited, no new crash
-    log, the ini reads back. The restore is a file edit after exit, never a
-    live collection switch — unloading a collection over the websocket is
-    what crashed OBS 32.1.1 (2026-09-03). Windows-only.
-
-    Works from a DIFFERENT process than the one that launched OBS: the
-    crash-log baseline, the launch time and the user's profile pair are read
-    back from the state file obs_launch() wrote, and a crash log older than
-    the launch is reported as ignored, by name, never as this session's."""
-    _obs_session_adopt()
-    if _video.get("launched_at") is None and _pids_of("obs64.exe"):
-        _video["launched_at"] = _process_start("obs64.exe")
+    """Close only this driver's OBS and restore user.ini after verified exit."""
+    proc = _video.get("proc")
+    if proc is None:
+        raise HarnessError("no OBS process owned by this driver")
     ws = _video["ws"]
-    if ws is None and _pids_of("obs64.exe"):
-        try:
+    stop_error = None
+    if proc.poll() is None:
+        _owned_obs()
+        if ws is None:
             ws = obs_connect()
-        except OSError:
-            ws = None
-    if ws is not None:
-        try:
-            if ws.request("GetRecordStatus").get("outputActive"):
+        _owned_obs(ws)
+        if _obs_active(ws):
+            if ws is not _video.get("recording_ws"):
+                raise HarnessError("the active recording does not belong to this driver")
+            try:
                 video_stop()
-        except (OSError, ObsError, HarnessError):
-            pass
+            except Exception as e:
+                if _obs_active(ws):
+                    raise
+                stop_error = e  # recording finished but file verification failed
+        _owned_obs(ws)
+        if _obs_active(ws):
+            raise HarnessError("OBS recording still active, leaving it alone")
+        _post_close(proc.pid)
+        try:
+            proc.wait(timeout=limit)
+        except subprocess.TimeoutExpired as e:
+            raise HarnessError(f"owned OBS still running {limit}s after WM_CLOSE, check for a dialog") from e
+    if ws:
         ws.close()
     _video["ws"] = None
-    for pid in _pids_of("obs64.exe"):
-        _post_close(pid)
-    t0 = time.time()
-    while time.time() - t0 < limit:
-        if not _pids_of("obs64.exe"):
-            break
-        time.sleep(1.0)
-    else:
-        raise HarnessError(f"OBS still running {limit}s after WM_CLOSE — it is probably "
-                           "asking something on screen. Close it by hand; not killing it.")
+    if _video.get("mark_log"):
+        _video["mark_log"].f.close()
+        _video["mark_log"] = None
     time.sleep(1.0)
+    if _pids_of("obs64.exe"):
+        raise HarnessError("another OBS process is running, user.ini was left alone")
     orig = _video["orig"]
     restored = {}
     if orig and orig.get("raw"):
@@ -4399,7 +4396,10 @@ def obs_close(limit=45):
     _video["orig"] = None
     _video["crashes_before"] = None
     _video["launched_at"] = None
+    _video.update(proc=None, recording_ws=None, started=None)
     _obs_state_clear()
+    if stop_error:
+        raise HarnessError(f"OBS closed, recording verification failed: {stop_error}, state: {out}") from stop_error
     if crashes:
         raise HarnessError(f"OBS crashed during this session: {crashes} "
                            f"(in {_obs_appdata('crashes')}); state after restore: {out}")
@@ -4566,7 +4566,7 @@ def video_setup(out_dir=None, fps=30, source="game"):
                                    "running and would overwrite the edit; close it first")
             _ini_set(prof_ini, cat, name, val)
             fixed.append(f"{cat}.{name}")
-    cj = json.load(open(coll_json, encoding="utf-8-sig"))
+    cj = json.loads(Path(coll_json).read_text(encoding="utf-8-sig"))
     names = {x.get("name") for x in cj.get("sources", [])}
     missing = {"game", "display", "mark", "label"} - names
     if missing:
@@ -4807,6 +4807,7 @@ def video_start(out_dir, label="session", hook_limit=25, allow_display=False,
     ws.request("SetInputSettings", {"inputName": "mark", "overlay": True,
                                     "inputSettings": {"color": _obs_color(0, 0, 0)}})
     ws.request("StartRecord")
+    _video["recording_ws"] = ws
     t_start = time.time()
     while time.time() - t_start < 10:
         st = ws.request("GetRecordStatus")
@@ -4835,6 +4836,8 @@ def video_mark(label):
     the lookup table between telemetry and video. Also drops a chapter
     marker (Hybrid MP4 only; the row says if OBS refused it). Returns the row."""
     ws = _ws_or_fail()
+    if ws is not _video.get("recording_ws"):
+        raise HarnessError("video_mark requires this driver's recording")
     i = _video["mark_n"]
     _video["mark_n"] += 1
     cname, rgb = MARK_PALETTE[i % len(MARK_PALETTE)]
@@ -4922,18 +4925,20 @@ def video_stop(limit=30):
     finished MP4 box structure, and (when ffmpeg is configured) decodes its
     first frame. Writes the final mark first so the tail is stamped too."""
     ws = _ws_or_fail()
-    if not ws.request("GetRecordStatus").get("outputActive"):
-        raise HarnessError("video_stop: nothing is recording")
+    if ws is not _video.get("recording_ws") or not _obs_active(ws):
+        raise HarnessError("video_stop: no owned recording")
+    _owned_obs(ws)
     last = video_mark("stop")
     r = ws.request("StopRecord")
     path = r.get("outputPath")
     t0 = time.time()
     while time.time() - t0 < limit:
-        if not ws.request("GetRecordStatus").get("outputActive"):
+        if ws.request("GetRecordStatus").get("outputActive") is False:
             break
         time.sleep(0.5)
     else:
         raise HarnessError(f"StopRecord accepted but the output is still active after {limit}s")
+    _video["recording_ws"] = None
     if not path or not os.path.exists(path):
         raise HarnessError(f"StopRecord returned {r!r} but no such file exists")
     size = _stable_size(path)

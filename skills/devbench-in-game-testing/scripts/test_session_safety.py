@@ -153,6 +153,66 @@ class TestSessionSafety(Fixture):
                             raise exc("original")
                 self.assertIn("last_error", db.runlog_status())
 
+    def test_no_access_to_unowned_obs_or_other_active_output(self):
+        self.mock(db, "_video", dict(db._video, proc=None, ws=None, recording_ws=None))
+        self.mock(db, "_pids_of", return_value=[11, 12])
+        self.mock(db, "_ws_settings", return_value=(1234, None, True, "fixture"))
+        self.mock(db, "_load_config_once")
+        connect = self.mock(db, "obs_connect")
+        close = self.mock(db, "_post_close")
+        stop = self.mock(db, "video_stop")
+        for fn in (db.obs_launch, db.obs_close):
+            with self.assertRaises(db.HarnessError):
+                fn()
+        connect.assert_not_called()
+        proc, ws = Mock(pid=11), Mock()
+        proc.poll.return_value = None
+        db._video.update(proc=proc, ws=ws)
+        with self.assertRaises(db.HarnessError):
+            db.obs_close()
+        ws.request.assert_not_called()
+        self.mock(db, "_owned_obs", return_value=proc)
+        for stream in (False, True):
+            ws.request.side_effect = lambda name: {"outputActive": stream or name == "GetRecordStatus"}
+            with self.assertRaises(db.HarnessError):
+                db.obs_close()
+        stop.assert_not_called()
+        close.assert_not_called()
+
+    def test_websocket_must_belong_to_the_owned_process(self):
+        proc, ws = Mock(pid=11), Mock()
+        proc.poll.return_value = None
+        ws.sock.getpeername.return_value = ("127.0.0.1", 4000)
+        ws.sock.getsockname.return_value = ("127.0.0.1", 5000)
+        self.mock(db, "_video", dict(db._video, proc=proc, ws=ws))
+        self.mock(db, "_pids_of", return_value=[11])
+        row = "TCP 127.0.0.1:4000 127.0.0.1:5000 ESTABLISHED "
+        netstat = self.mock(db.subprocess, "run", return_value=Mock(stdout=row + "12"))
+        with self.assertRaises(db.HarnessError):
+            db._owned_obs(ws)
+        netstat.return_value.stdout = row + "11"
+        self.assertIs(db._owned_obs(ws), proc)
+        proc.poll.return_value = 0
+        with self.assertRaises(db.HarnessError):
+            db._owned_obs(ws)
+
+    def test_owned_obs_only_closes_after_checked_recording_stops(self):
+        proc, ws = Mock(pid=11), Mock()
+        proc.poll.return_value = None
+        self.mock(db, "_video", dict(db._video, proc=proc, ws=ws, recording_ws=ws, orig=None))
+        self.mock(db, "_owned_obs", return_value=proc)
+        self.mock(db, "_pids_of", return_value=[])
+        self.mock(db, "_obs_active", side_effect=[True, False])
+        self.mock(db, "_obs_state_clear")
+        self.mock(db, "_new_crash_logs", return_value=([], []))
+        self.mock(db, "_obs_user_state", return_value={})
+        self.mock(db.time, "sleep")
+        close, stop = self.mock(db, "_post_close"), self.mock(db, "video_stop")
+        db.obs_close()
+        stop.assert_called_once()
+        close.assert_called_once_with(11)
+        proc.wait.assert_called_once()
+
 
 class WorldState(Fixture):
     def setUp(self):
