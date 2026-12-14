@@ -210,6 +210,37 @@ counts into a matched comparison. Counts depend on FOV, crop and raster resoluti
 subject stays fully hidden. A mismatched planning render can still support explicitly limited
 identity or ordinary-occlusion observations; keep that evidence separate from matched pixel claims.
 
+## Flat backdrop
+
+Default for a test that compares or keys pixels, wherever the subject can be placed in an interior
+cell that is not sky-lit: make everything behind the subject one flat colour with the cell's fog,
+so the background cannot leak into a colour key or a difference mask. Stone, wood and foliage share
+hues with skin, hair and coloured test markers; a flat background removes that confound instead of
+tuning thresholds around it, and the frames are plainer for a person to read.
+
+- Calls (vanilla `Cell`, interior non-sky-lit cells only): `SetFogColor(nearR, nearG, nearB, farR,
+  farG, farB)` and `SetFogPlanes(near, far)`, called with the cell as `self` (`{"form": <cell
+  formId>}`, from `inspect scene`). Check first that `GetParentCell` of the player is that cell and
+  `IsInterior` returns true. Papyrus has no fog getter.
+- Planes: `near` beyond the deepest part of the subject that must keep its own colours (back of
+  the head, a quiver), measured from the camera; `far` nearer than the nearest background pixel in
+  frame (usually the floor at the frame's bottom edge: camera height over the floor divided by
+  `tan(vfov/2)`). Record both and the geometry they rest on.
+- Colour: one the measurement never keys on. Mid grey (128,128,128) has no hue, so a hue or
+  saturation key cannot match it at any threshold. A saturated colour (magenta) suits a key on
+  "differs from the backdrop" only when no subject or marker uses it.
+- Take the empty-subject reference frame under the same fog, so a presence or difference check
+  compares like with like, and record the share of that frame within a few levels of its own median
+  colour as the backdrop's own check. Check against the median, not the value set: the cell's lighting
+  and tonemapping change it (grey 128 rendered as about (86, 92, 86)). Wait a few frames after the calls before the first capture; there is no
+  readback that says the new fog is drawn.
+- Restoring: the original values come from the cell record's lighting (XCLL) or its lighting
+  template, read offline. A launch that never saves and quits the game needs no restore; one that
+  continues or saves must restore and show it with a frame matching the pre-fog reference.
+- Not feasible: exteriors and sky-lit interiors (the setters do not apply), tests where the
+  background itself is measured (occlusion, lighting, fog, sky), and subjects that extend past the
+  nearest background. Say in the run's contract why the backdrop is not used.
+
 ## Reading and derivatives
 
 Keep raw files for scoring. Crop at native resolution and adjust brightness only in labelled

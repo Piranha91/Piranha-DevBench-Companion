@@ -51,6 +51,8 @@ Whole-object visibility does not establish that a culled rear shape had otherwis
 Aggregate counts and overlapping crops do not independently identify each shape's contribution.
 Keep unknown/partial states representable; a binary scorer cannot settle a partial observation.
 Keep thresholds in the experiment, with their justification, rather than hard-coding them in a skill.
+A pixel comparison defaults to a flat backdrop behind the subject where the cell allows it
+(`devbench-screenshots`, camera and capture, "Flat backdrop").
 
 ### Prepare and establish readiness
 

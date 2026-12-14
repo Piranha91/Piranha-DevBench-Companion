@@ -40,6 +40,10 @@ Pixel statistics can select frames for inspection; they cannot establish what ap
 object the frame shows. Golden/region scores require a validated reference and an instrument
 check on this capture path before they can decide anything.
 
+For a test that compares or keys pixels, use a flat backdrop by default where the cell allows it
+(cell fog behind the subject; [camera and capture](references/camera-and-capture.md#flat-backdrop)),
+and say in the contract why when it is not used.
+
 Join image and state by checkpoint, run, camera mode, subject identity and time/frame. Declare
 which pixels can support a shape-level conclusion. Overlapping crop boxes are not independent
 shape labels; an invisible rear shape behind a drawn front shape contributes no visible pixels.

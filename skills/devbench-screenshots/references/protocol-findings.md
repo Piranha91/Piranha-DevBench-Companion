@@ -97,6 +97,15 @@ measurements and original frames remain in the project's dated research; prior w
 
 ## Image scoring and footage
 
+- Flat fog backdrop (DevBench 1.39.0, Skyrim SE 1.7.104, a vanilla interior test cell that is not
+  sky-lit, 2026-12-09/10): a hue key for five saturated marker colours picked up a yellow-green stone
+  wall at saturation 150 and moved one marker's centre by about 11 units; a tighter key fixed that
+  frame only because the wall was less saturated than the markers. With `SetFogColor` grey 128 and `SetFogPlanes(100, 160)`
+  the whole empty frame was one colour (every pixel within 12 levels of the median), the subject and
+  markers at 42 to 70 units kept their own colours, and 84 scored frames measured marker centres
+  repeatably to 0.01 unit. The rendered grey was (86, 92, 86), not 128: a check against the set value
+  read 0 % and was wrong.
+
 - A bright subtitle-band statistic tracked room lighting instead of dialogue. Two later clips
   passed brightness checks while showing desktop applications. Inspect content before naming it.
 - Native captures carry HUD and degradation metadata. Their built-in comparison verdict is not
