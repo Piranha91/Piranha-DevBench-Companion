@@ -1082,9 +1082,15 @@ def steamvr_headless_status():
     """The headless session a begin() left open, as its state file records it, or None."""
     try:
         with open(_steamvr_state_path(), encoding="utf-8") as f:
-            return json.load(f)
-    except (OSError, ValueError):
+            state = json.load(f)
+        if not isinstance(state, dict) or not all(isinstance(state.get(k), str) and state[k]
+                                                  for k in ("settings", "backup", "sha256")):
+            raise HarnessError("invalid SteamVR recovery record, preserve it for manual recovery")
+        return state
+    except FileNotFoundError:
         return None
+    except (OSError, ValueError) as e:
+        raise HarnessError(f"cannot read SteamVR recovery record: {e}") from e
 
 
 def steamvr_headless_begin(render=None, refresh=None, settings=None):
@@ -1140,8 +1146,7 @@ def steamvr_headless_begin(render=None, refresh=None, settings=None):
     state_path = _steamvr_state_path()
     backup = state_path[:-len(".json")] + ".vrsettings"
     os.makedirs(os.path.dirname(state_path), exist_ok=True)
-    with open(backup, "wb") as f:
-        f.write(original)
+    _create_backup(backup, original)
     sha = hashlib.sha256(original).hexdigest()
     if _sha256_file(backup) != sha:
         raise HarnessError(f"the copy of SteamVR's settings ({backup}) does not match the file, so nothing was changed")
@@ -1197,7 +1202,8 @@ def steamvr_headless_end(limit=60):
                            f"yet; the copy is kept at {st['backup']}. Close SteamVR and call again")
     for attempt in (1, 2):
         try:
-            shutil.copyfile(st["backup"], st["settings"])
+            data = _verified_bytes(st["backup"], st["sha256"])
+            _replace_bytes(st["settings"], data)
         except OSError as e:
             raise HarnessError(f"the user's SteamVR settings could not be put back from {st['backup']}: "
                                f"{type(e).__name__}: {e}")
@@ -1346,7 +1352,7 @@ def _modlist(path):
     `ZZZ-`-prefixed "must win" convention landing at the top of the file is
     the everyday confirmation of that direction."""
     rows = []
-    for line in open(path, encoding="utf-8-sig").read().splitlines():
+    for line in Path(path).read_text(encoding="utf-8-sig").splitlines():
         t = line.strip()
         if t and t[0] in "+-*":
             rows.append((t[0], t[1:].strip()))
@@ -1470,17 +1476,19 @@ def _exe_running(*names):
     """Which of these process names are running (Windows). Used as a refusal,
     not a convenience: MO2 rewrites the profile's list files when it exits, so
     an edit made while it is open is silently reverted."""
-    out = subprocess.run(["tasklist", "/FO", "CSV"],
-                         capture_output=True, text=True).stdout.lower()
+    result = _bounded_run(["tasklist", "/FO", "CSV"])
+    if result.returncode or not result.stdout.strip():
+        raise HarnessError("process inventory unavailable, refusing edits")
+    out = result.stdout.lower()
     return [n for n in names if n.lower() in out]
 
 
 def _mo2_processes():
     """Running ModOrganizer.exe processes as (pid, executable path or None), or None when they cannot be listed."""
-    r = subprocess.run(["powershell", "-NoProfile", "-Command",
-                        "Get-CimInstance Win32_Process -Filter \"Name='ModOrganizer.exe'\" | "
+    r = _bounded_run(["powershell", "-NoProfile", "-Command",
+                      "$ErrorActionPreference='Stop'; Get-CimInstance Win32_Process -Filter \"Name='ModOrganizer.exe'\" | "
                         "ForEach-Object { \"$($_.ProcessId)|$($_.ExecutablePath)\" }"],
-                       capture_output=True, text=True)
+                      timeout=15)
     if r.returncode != 0:
         return None
     out = []
@@ -1527,9 +1535,10 @@ def _backup(path):
 
 
 def _write_keeping_bom(path, lines, nl, bom):
-    open(path, "wb").write((b"\xef\xbb\xbf" if bom else b"") + nl.join(lines).encode("utf-8"))
+    Path(path).write_bytes((b"\xef\xbb\xbf" if bom else b"") + nl.join(lines).encode("utf-8"))
 
 
+@_profile_write
 def quiet_popups(instance, profile, consent=None, my_games=None,
                  survival=True, tutorials=True):
     """APPLY the two pre-launch fixes to one MO2 profile. Returns a report of
@@ -1580,7 +1589,7 @@ def quiet_popups(instance, profile, consent=None, my_games=None,
         name = os.path.basename(s["mod_dir"])
         path = _modlist_path(prof)
         _backup(path)
-        raw = open(path, "rb").read()
+        raw = Path(path).read_bytes()
         bom = raw.startswith(b"\xef\xbb\xbf")
         text = raw.decode("utf-8-sig")
         nl = "\r\n" if "\r\n" in text else "\n"
@@ -1672,6 +1681,7 @@ def vanity_preflight(instance, profile, my_games=None):
             "ok": not missing}
 
 
+@_profile_write
 def quiet_vanity(instance, profile, consent=None, my_games=None):
     """APPLY [Camera] bDisableAutoVanityMode=1 to one MO2 profile's skyrim.ini.
     Same contract as quiet_popups: `consent` ('<who>, <date>') is required,
@@ -1745,17 +1755,77 @@ def _refuse_if_running(instance):
     return ignored
 
 
+# Each fixed backup has one startup digest. An interrupted driver's files
+# require the independently recorded digest for explicit recovery.
+_backup_hashes = {}
+
+
+def _verified_bytes(path, digest):
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+    except OSError as e:
+        raise HarnessError(f"cannot read backup {path}: {e}") from e
+    if hashlib.sha256(data).hexdigest() != digest:
+        raise HarnessError(f"backup {path} does not match the startup SHA-256")
+    return data
+
+
+def _create_backup(path, data):
+    try:
+        with open(path, "xb") as f:
+            f.write(data)
+    except FileExistsError as e:
+        raise HarnessError(f"unclaimed backup {path} already exists, recover it before continuing") from e
+    except OSError as e:
+        raise HarnessError(f"cannot create backup {path}: {e}") from e
+
+
+def _replace_bytes(path, data):
+    """Publish only complete bytes, in the destination's directory."""
+    tmp = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=os.path.dirname(path), delete=False) as f:
+            tmp = f.name
+            f.write(data)
+        os.replace(tmp, path)
+    finally:
+        if tmp and os.path.exists(tmp):
+            os.remove(tmp)
+
+
 def _backup_as(path, suffix):
     bak = path + suffix
-    if not os.path.exists(bak):          # never clobber an older backup
-        shutil.copy2(path, bak)
+    if bak not in _backup_hashes:
+        with open(path, "rb") as f:
+            original = f.read()
+        _create_backup(bak, original)
+        _backup_hashes[bak] = hashlib.sha256(original).hexdigest()
+    _verified_bytes(bak, _backup_hashes[bak])
     return bak
+
+
+def _restore_backup(path, suffix, backup_sha256):
+    bak = path + suffix
+    digest = _backup_hashes.get(bak, backup_sha256)
+    if not digest or (backup_sha256 is not None and backup_sha256 != digest):
+        raise HarnessError(f"no matching startup SHA-256 for {bak}, recovery requires backup_sha256=")
+    data = _verified_bytes(bak, digest)
+    try:
+        _replace_bytes(path, data)
+        if _sha256_file(path) != digest:
+            raise HarnessError(f"{path} does not read back identical to the startup file")
+        _verified_bytes(bak, digest)
+        os.remove(bak)
+    except OSError as e:
+        raise HarnessError(f"restore of {path} failed, check {bak}: {e}") from e
+    _backup_hashes.pop(bak, None)
 
 
 def _read_lines(path):
     """(lines, newline, bom) of a text file, verbatim, so a rewrite changes
     only the lines it means to."""
-    raw = open(path, "rb").read()
+    raw = Path(path).read_bytes()
     bom = raw.startswith(b"\xef\xbb\xbf")
     text = raw.decode("utf-8-sig")
     nl = "\r\n" if "\r\n" in text else "\n"
@@ -1772,7 +1842,7 @@ def _plugins_path(prof_dir):
 def _plugins_rows(path):
     """[(enabled, name)] in file order, comments skipped. '*' = enabled."""
     rows = []
-    for line in open(path, encoding="utf-8-sig").read().splitlines():
+    for line in Path(path).read_text(encoding="utf-8-sig").splitlines():
         t = line.strip()
         if not t or t.startswith("#"):
             continue
@@ -1821,7 +1891,8 @@ def _mo2_ini_path(instance):
 def _mo2_ini_value(instance, key):
     """One `key=` value of ModOrganizer.ini, with MO2's @ByteArray(...) wrapper
     and its doubled backslashes undone. None when the key is absent."""
-    txt = open(_mo2_ini_path(instance), encoding="utf-8", errors="replace").read()
+    with open(_mo2_ini_path(instance), encoding="utf-8", errors="replace") as f:
+        txt = f.read()
     m = re.search(r"^" + re.escape(key) + r"=(.*)$", txt, re.M)
     if not m:
         return None
@@ -1911,6 +1982,7 @@ def arm_closure(instance, profile, disable):
     return {"disable": disabled, "plugins_file": ppath, "rows": rows, "masters": masters}
 
 
+@_profile_write
 def set_arm(instance, profile, disable, consent=None, reference_profile=None):
     """Take plugins OUT of an arm in one MO2 profile: unstar `disable` in its
     plugins.txt together with the closure of every enabled plugin that
@@ -1956,7 +2028,7 @@ def set_arm(instance, profile, disable, consent=None, reference_profile=None):
     out = {"instance": instance, "profile": profile, "consent": consent,
            "requested": list(disable), "disabled": disabled,
            "enabled_before": len(before), "enabled_after": len(after),
-           "plugins_file": ppath, "backup": bak,
+           "plugins_file": ppath, "backup": bak, "backup_sha256": _backup_hashes[bak],
            "note": "the file is this helper's postcondition; the arm's is the running game — "
                    "assert_arm(present=[...], absent=[...]) after the load"}
     if reference_profile:
@@ -1967,18 +2039,13 @@ def set_arm(instance, profile, disable, consent=None, reference_profile=None):
     return out
 
 
-def restore_plugins(instance, profile):
+@_profile_write
+def restore_plugins(instance, profile, *, backup_sha256=None):
     """Put plugins.txt.pre-setarm-bak back, byte-identical, and drop the
     backup. Refuses while MO2 or the game runs."""
     _refuse_if_running(instance)
     ppath = _plugins_path(_profile_dir(instance, profile))
-    bak = ppath + ARM_BAK_SUFFIX
-    if not os.path.exists(bak):
-        raise HarnessError(f"no backup to restore: {bak}")
-    shutil.copy2(bak, ppath)
-    if open(ppath, "rb").read() != open(bak, "rb").read():
-        raise HarnessError(f"{ppath} does not read back identical to {bak}")
-    os.remove(bak)
+    _restore_backup(ppath, ARM_BAK_SUFFIX, backup_sha256)
     return {"restored": ppath, "enabled": len(enabled_plugins(instance, profile))}
 
 
@@ -2017,7 +2084,8 @@ def selected_profile(instance):
     return _mo2_ini_value(instance, "selected_profile")
 
 
-def select_profile(instance, profile=None, restore=False):
+@_profile_write
+def select_profile(instance, profile=None, restore=False, *, backup_sha256=None):
     """Set ModOrganizer.ini's selected_profile — the profile MO2 launches
     from its shortcut — with MO2 and the game CLOSED (MO2 rewrites the file
     from memory on exit). Backs the ini up once to
@@ -2029,32 +2097,30 @@ def select_profile(instance, profile=None, restore=False):
     bak = ini + PROFILE_BAK_SUFFIX
     ignored_mo2 = _refuse_if_running(instance)
     if restore:
-        if not os.path.exists(bak):
-            raise HarnessError(f"no backup to restore: {bak}")
-        shutil.copy2(bak, ini)
-        if open(ini, "rb").read() != open(bak, "rb").read():
-            raise HarnessError(f"{ini} does not read back identical to {bak}")
-        os.remove(bak)
+        _restore_backup(ini, PROFILE_BAK_SUFFIX, backup_sha256)
         return {"restored": True, "selected_profile": selected_profile(instance),
                 "byte_identical": True, "ignored_mo2": ignored_mo2}
     if not profile:
         raise HarnessError("select_profile needs profile= (or restore=True)")
     _profile_dir(instance, profile)
     was = selected_profile(instance)
-    raw = open(ini, "rb").read()
+    with open(ini, "rb") as f:
+        raw = f.read()
     text = raw.decode("utf-8")
     new, n = re.subn(r"^(selected_profile=@ByteArray\()[^)]*(\))",
                      lambda m: m.group(1) + profile + m.group(2), text, count=1, flags=re.M)
     if n != 1:
         raise HarnessError(f"{ini}: no selected_profile=@ByteArray(...) line to edit")
     _backup_as(ini, PROFILE_BAK_SUFFIX)
-    open(ini, "wb").write(new.encode("utf-8"))
+    _replace_bytes(ini, new.encode("utf-8"))
     got = selected_profile(instance)
     if got != profile:
         raise HarnessError(f"{ini}: selected_profile reads {got!r}, not {profile!r}")
-    return {"selected_profile": got, "was": was, "backup": bak, "ignored_mo2": ignored_mo2}
+    return {"selected_profile": got, "was": was, "backup": bak,
+            "backup_sha256": _backup_hashes[bak], "ignored_mo2": ignored_mo2}
 
 
+@_profile_write
 def restore_loadorder(instance, profile, reference_profile):
     """Copy the reference profile's loadorder.txt over this profile's and
     return the diff it undid. MO2 rewrites loadorder.txt on exit — it
@@ -2069,7 +2135,7 @@ def restore_loadorder(instance, profile, reference_profile):
     b = _ci(_profile_dir(instance, reference_profile), "loadorder.txt")
     if not a or not b:
         raise HarnessError(f"loadorder.txt missing: {profile}={a}, {reference_profile}={b}")
-    ra, rb = open(a, "rb").read(), open(b, "rb").read()
+    ra, rb = Path(a).read_bytes(), Path(b).read_bytes()
     if ra == rb:
         return {"changed": False, "path": a, "diff": []}
     diff = list(difflib.unified_diff(
@@ -2078,9 +2144,9 @@ def restore_loadorder(instance, profile, reference_profile):
         tofile=f"{reference_profile}/loadorder.txt (restored)", lineterm=""))
     bak = _backup_as(a, LOADORDER_BAK_SUFFIX)
     shutil.copy2(b, a)
-    if open(a, "rb").read() != rb:
+    if Path(a).read_bytes() != rb:
         raise HarnessError(f"{a} does not read back identical to {b}")
-    return {"changed": True, "path": a, "backup": bak, "diff": diff}
+    return {"changed": True, "path": a, "backup": bak, "backup_sha256": _backup_hashes[bak], "diff": diff}
 
 
 # --------------------------------------------------------------- game state --

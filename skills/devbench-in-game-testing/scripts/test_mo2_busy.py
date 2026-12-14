@@ -22,6 +22,9 @@ INI = "[General]\nselected_profile=@ByteArray(Old)\n"
 class Mo2BusyTests(unittest.TestCase):
     def setUp(self):
         self.root = tempfile.mkdtemp(prefix="mo2busy-")
+        env = patch.dict(os.environ, IDLE_LOCK_PRIVATE_HOME=os.path.join(self.root, "lease-home"))
+        env.start()
+        self.addCleanup(env.stop)
         self.lab = os.path.join(self.root, "Lab Instance")
         self.other = os.path.join(self.root, "Other Instance")
         for d in (self.lab, self.other):

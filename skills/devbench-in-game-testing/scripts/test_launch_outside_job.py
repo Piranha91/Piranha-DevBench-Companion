@@ -182,6 +182,16 @@ class InstanceLeaseTests(_LeaseHome):
         self.assertFalse(any("Invoke-CimMethod" in c for c in calls), "C2521: the create ran under another's lease")
         self.assertEqual(tool.release_lease("C:/MO2", token, other.pid), "released")
 
+    def test_profile_edit_refuses_another_drivers_lease(self):
+        other = self.sleeper()
+        tool = db._lock_tool()
+        token, why = tool.take_lease(self.home, "other driver", other.pid)
+        self.assertIsNone(why)
+        with patch.object(db, "instance_blockers", side_effect=AssertionError("edit began before lease")):
+            with self.assertRaisesRegex(db.HarnessError, "other driver"):
+                db.select_profile(self.home, "New")
+        self.assertEqual(tool.release_lease(self.home, token, other.pid), "released")
+
     def test_c2522_a_refused_start_gives_the_lease_back(self):
         with patch.object(db.subprocess, "run", fake_run()), \
              patch.object(db, "in_any_job", lambda pid=None: None), \

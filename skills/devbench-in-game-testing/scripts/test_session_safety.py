@@ -207,3 +207,74 @@ class WorldState(Fixture):
         db.player_dead.return_value = False
         self.assertEqual(db.goto_cell("Target", 1, 2, 3), (1, 2, 3))
         self.assertTrue(all(c.args[1]["command"].startswith("player.moveto ") for c in self.post.call_args_list))
+
+
+class Restoration(Fixture):
+    def setUp(self):
+        super().setUp()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.ini = self.root / "ModOrganizer.ini"
+        self.original = b"selected_profile=@ByteArray(Current)\r\n"
+        self.ini.write_bytes(self.original)
+        for profile in ("A", "B"):
+            (self.root / "profiles" / profile).mkdir(parents=True)
+        self.mock(db, "_backup_hashes", {})
+        self.mock(db, "instance_blockers", return_value=([], []))
+        self.mock(db, "instance_lease_status", return_value={"available": False, "leases": []})
+        self.mock(db, "lease_instance", return_value=None)
+
+    def test_stale_plugin_backup_is_not_a_baseline(self):
+        plugins = self.root / "profiles" / "A" / "plugins.txt"
+        plugins.write_bytes(b"*New.esp")
+        backup = Path(str(plugins) + db.ARM_BAK_SUFFIX)
+        backup.write_bytes(b"*Old.esp")
+        with self.assertRaises(db.HarnessError):
+            db._backup_as(str(plugins), db.ARM_BAK_SUFFIX)
+        with self.assertRaises(db.HarnessError):
+            db.restore_plugins(str(self.root), "A")
+        self.assertEqual(plugins.read_bytes(), b"*New.esp")
+        self.assertEqual(backup.read_bytes(), b"*Old.esp")
+
+    def test_interrupted_switch_needs_an_independent_digest(self):
+        first = db.select_profile(str(self.root), "A")
+        db.select_profile(str(self.root), "B")
+        backup = Path(first["backup"])
+        self.assertEqual(backup.read_bytes(), self.original)
+        db._backup_hashes.clear()
+        current = self.ini.read_bytes()
+        for opts in (dict(profile="A"), dict(restore=True), dict(restore=True, backup_sha256="bad")):
+            with self.assertRaises(db.HarnessError):
+                db.select_profile(str(self.root), **opts)
+            self.assertEqual(self.ini.read_bytes(), current)
+            self.assertEqual(backup.read_bytes(), self.original)
+        db.select_profile(str(self.root), restore=True, backup_sha256=hashlib.sha256(self.original).hexdigest())
+        self.assertEqual(self.ini.read_bytes(), self.original)
+        self.assertFalse(backup.exists())
+
+    def test_bad_backup_preserves_both_files(self):
+        backup = Path(db.select_profile(str(self.root), "A")["backup"])
+        backup.write_bytes(b"damaged")
+        current = self.ini.read_bytes()
+        with self.assertRaises(db.HarnessError):
+            db.select_profile(str(self.root), restore=True)
+        self.assertEqual(self.ini.read_bytes(), current)
+        self.assertEqual(backup.read_bytes(), b"damaged")
+
+    def test_steamvr_checks_backup_before_writing(self):
+        settings = self.root / "settings"
+        settings.write_bytes(b"{}")
+        state = self.root / "state.json"
+        self.mock(db, "_steamvr_state_path", return_value=str(state))
+        self.mock(db, "steamvr_paths", return_value={"settings": str(settings)})
+        self.mock(db, "steamvr_running", return_value={})
+        db.steamvr_headless_begin()
+        before = settings.read_bytes()
+        backup = Path(db.steamvr_headless_status()["backup"])
+        backup.write_bytes(b"damaged")
+        with self.assertRaises(db.HarnessError):
+            db.steamvr_headless_end(limit=0)
+        self.assertEqual(settings.read_bytes(), before)
+        self.assertTrue(state.is_file())
+        self.assertEqual(backup.read_bytes(), b"damaged")

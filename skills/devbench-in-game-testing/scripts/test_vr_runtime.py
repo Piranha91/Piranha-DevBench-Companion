@@ -254,7 +254,7 @@ class HeadlessTests(_Box):
 
     def test_c2545_sabotage_no_restore_copy(self):
         db.steamvr_headless_begin()
-        with patch.object(db.shutil, "copyfile", lambda a, b: None):
+        with patch.object(db, "_replace_bytes", lambda a, b: None):
             with self.assertRaises(db.HarnessError) as c:
                 db.steamvr_headless_end()
         self.assertIn("does not match", str(c.exception))

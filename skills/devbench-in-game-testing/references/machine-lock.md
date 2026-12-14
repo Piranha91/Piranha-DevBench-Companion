@@ -105,9 +105,18 @@ python idle_lock.py lease status
 `take` exits at once, so it must name a process that lasts: the driver, or the Mod Organizer it
 started. Exit 3 with one sentence means another running process has the instance.
 
-Limits, as measured 2026-12-04: the lease was exercised with temporary folders and stand-in
-processes only, not around a real Mod Organizer. It does not stop a tool that never asks, and a
-driver made of several short Python processes holds it only through the Mod Organizer it started.
+The 2026-12-04 live check observed one real Mod Organizer lease, refusal of a second
+command-line take, and release after exit. Two real racing launches and a driver dying
+while Mod Organizer runs still need live checks. The repository's dated record is in
+`docs/SUPPORT.md`. The 2026-12-13 changes have offline coverage only.
+
+`select_profile`, `set_arm`, `restore_plugins`, `restore_loadorder`, `quiet_popups` and
+`quiet_vanity` use the same lease
+during each edit when the bundled lock tool is available. Hold `lease_instance(instance)`
+before the initial snapshot to cover gaps between calls. Release this outer lease with
+`release_instance(lease)` after restoring the instance. Keep selection, launch and
+teardown in one driver. Check `instanceLease` and handle a failed launch in cleanup.
+A program that bypasses the lease can still interfere.
 
 ## A held job can tell
 

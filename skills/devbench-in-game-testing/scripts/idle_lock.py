@@ -1469,7 +1469,8 @@ class Waiter:
 # instance busy is the Mod Organizer and the game it started, which outlive the process that launched them: the
 # launcher takes the lease, adds the Mod Organizer it started, and the lease stays live until every owner has gone.
 # It is cooperative: it stops only a tool that asks. (Added 2026-12-04; verified against temporary folders and
-# short-lived child processes, test_idle_lock.py `Leases`. Not yet exercised around a real Mod Organizer.)
+# short-lived child processes, test_idle_lock.py `Leases`, and around one real Mod Organizer launch.
+# Live racing launches and driver failure still need validation. See docs/SUPPORT.md.)
 LEASE_DIR = "instances"
 LEASE_PREFIX = "INSTANCE-"
 
