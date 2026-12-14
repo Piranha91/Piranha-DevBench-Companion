@@ -338,3 +338,34 @@ class Restoration(Fixture):
         self.assertEqual(settings.read_bytes(), before)
         self.assertTrue(state.is_file())
         self.assertEqual(backup.read_bytes(), b"damaged")
+
+
+class Measurements(Fixture):
+    def test_fps_needs_two_counters_one_game_and_positive_time(self):
+        self.mock(db.time, "sleep")
+        clock = self.mock(db.time, "monotonic")
+        a, b = dict(HEALTH, frame=10000), dict(HEALTH, frame=10300)
+        for start, end, elapsed in ((HEALTH, b, 5), (a, dict(b, pid=88), 5), (a, b, 0),
+                                    (dict(a, frame=False), b, 5), (a, a, 5), (a, BUSY, 5)):
+            self.health.side_effect = [start, end]
+            clock.side_effect = [0, elapsed]
+            self.assertTrue(db.failed(db.game_fps()))
+        self.health.side_effect = [a, b]
+        clock.side_effect = [0, 5]
+        self.assertEqual(db.game_fps(), 60)
+
+    def test_mark_counts_exclude_skips_and_refuse_no_checks(self):
+        marks = [dict(i=i, label=str(i), video_ms=i * 1000, rgb=[i * 100, 0, 0]) for i in range(3)]
+        self.mock(db, "_video", dict(db._video, marks=marks))
+        read = self.mock(db, "video_region_rgb")
+        for bad in ([], marks[:1], [marks[0], dict(marks[1], video_ms=200)], list(reversed(marks))):
+            with self.assertRaises(db.HarnessError):
+                db.video_verify_marks("fixture", bad, offset_ms=550)
+        read.assert_not_called()
+        read.side_effect = [tuple(marks[i]["rgb"]) for i in (0, 1, 0, 1)]
+        v = db.video_verify_marks("fixture", offset_ms=550)
+        self.assertEqual((v["verified"], v["skipped"], v["transitions"]), (2, 1, 1))
+        self.assertIsNone(v["rows"][-1]["after_ok"])
+        read.side_effect = [(0, 0, 0)] * 4
+        with self.assertRaisesRegex(db.HarnessError, "inconclusive"):
+            db.video_verify_marks("fixture", [dict(m, rgb=[0, 0, 0]) for m in marks], offset_ms=0)

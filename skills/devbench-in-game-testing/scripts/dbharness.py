@@ -4990,7 +4990,7 @@ def video_ms_at(wall, marks=None, offset_ms=0.0):
     plus `offset_ms` — the measured gap between OBS's output duration and
     the frame clock (video_calibrate). None when `wall` is before the
     recording started."""
-    marks = marks or _video["marks"]
+    marks = _video["marks"] if marks is None else marks
     rows = sorted((m for m in marks if m.get("video_ms") is not None), key=lambda m: m["wall"])
     if not rows or wall < rows[0]["wall"] - 1.0:
         return None
@@ -5082,7 +5082,7 @@ def video_calibrate(path, marks=None, window_ms=2500, tol=70, fps=30):
     Returns {"offset_ms": median, "jitter_ms": max-min, "per_mark": [...]};
     a mark whose colour never appears in its window is reported, not
     guessed."""
-    marks = marks or _video["marks"]
+    marks = _video["marks"] if marks is None else marks
     box = mark_box_output()
     per = []
     for m in marks:
@@ -5132,8 +5132,21 @@ def video_verify_marks(path, marks=None, offset_ms=None, lead_ms=250, tol=70):
     (wall -> video_ms) pair is pinned to within ±lead_ms against the file
     itself. offset_ms defaults to video_calibrate()'s median. The last mark's
     after-frame is skipped (the recording ends there). Returns the rows plus
-    the calibration; raises listing the misses."""
-    marks = marks or _video["marks"]
+    the calibration, counts for after-frames verified and skipped, and the
+    number of distinguishable transitions verified on both sides. At least
+    one transition must pass, even when the caller supplied the offset."""
+    marks = _video["marks"] if marks is None else marks
+    for m in marks:
+        if (not isinstance(m, dict) or "label" not in m or "i" not in m
+                or not isinstance(m.get("rgb"), (tuple, list)) or len(m["rgb"]) != 3
+                or any(type(c) is not int or not 0 <= c <= 255 for c in m["rgb"])):
+            raise HarnessError(f"invalid video mark: {m!r}")
+    times = [m.get("video_ms") for m in marks]
+    if (not times or any(type(t) not in (int, float) or not math.isfinite(t) or t < 0 for t in times)
+            or any(b <= a for a, b in zip(times, times[1:]))):
+        raise HarnessError("video marks require strictly increasing, nonnegative timestamps")
+    if not math.isfinite(lead_ms) or lead_ms <= 0 or (offset_ms is not None and not math.isfinite(offset_ms)):
+        raise HarnessError("invalid mark offset or lead")
     cal = None
     if offset_ms is None:
         cal = video_calibrate(path, marks, tol=tol)
@@ -5147,16 +5160,14 @@ def video_verify_marks(path, marks=None, offset_ms=None, lead_ms=250, tol=70):
         want, t = tuple(m["rgb"]), m.get("video_ms")
         row = {"i": m["i"], "label": m["label"], "video_ms": t, "want": want}
         nxt = marks[k + 1].get("video_ms") if k + 1 < len(marks) else None
-        if t is None:
-            row["after_ok"], row["after"] = False, "no video_ms"
-        elif k == len(marks) - 1:
+        if k == len(marks) - 1:
             row["after_ok"], row["after"] = None, "last mark: not checked"
-        elif nxt is not None and nxt - t <= 2 * lead_ms:
+        elif nxt - t <= 2 * lead_ms:
             row["after_ok"], row["after"] = None, f"next mark {nxt - t} ms later: not checked"
         else:
             row["after"] = video_region_rgb(path, t + offset_ms + lead_ms, box)
             row["after_ok"] = _rgb_close(row["after"], want, tol)
-        if prev is not None and t is not None and t - prev["video_ms"] > 2 * lead_ms:
+        if prev is not None and t - prev["video_ms"] > 2 * lead_ms:
             row["before"] = video_region_rgb(path, t + offset_ms - lead_ms, box)
             row["before_want"] = tuple(prev["rgb"])
             row["before_ok"] = _rgb_close(row["before"], tuple(prev["rgb"]), tol)
@@ -5166,7 +5177,14 @@ def video_verify_marks(path, marks=None, offset_ms=None, lead_ms=250, tol=70):
     if bad:
         raise HarnessError(f"video marks did not verify ({len(bad)}/{len(rows)} bad, "
                            f"offset {offset_ms} ms): {json.dumps(bad[:4], default=str)}")
-    return {"offset_ms": offset_ms, "lead_ms": lead_ms, "rows": rows, "calibration": cal}
+    verified = sum(row["after_ok"] is True for row in rows)
+    transitions = sum(r["after_ok"] is True and r.get("before_ok") is True
+                      and not _rgb_close(r["before"], r["want"], tol)
+                      and not _rgb_close(r["after"], r["before_want"], tol) for r in rows)
+    if not transitions:
+        raise HarnessError("video marks inconclusive: no distinct transition verified on both sides")
+    return {"offset_ms": offset_ms, "lead_ms": lead_ms, "rows": rows, "calibration": cal,
+            "verified": verified, "skipped": len(rows) - verified, "transitions": transitions}
 
 
 def game_fps(seconds=5.0):
@@ -5175,13 +5193,23 @@ def game_fps(seconds=5.0):
     or the server does not answer — never a bare 0 for a stalled game."""
     try:
         a = health()
-        t0 = time.time()
+        t0 = time.monotonic()
+        if _session:
+            _bind_endpoint(a)
         time.sleep(seconds)
         b = health()
-        t1 = time.time()
-    except (OSError, ValueError) as e:
+        t1 = time.monotonic()
+        if _session:
+            _bind_endpoint(b)
+    except (OSError, ValueError, HarnessError) as e:
         return {CALL_FAILED: repr(e)}
-    df = (b.get("frame") or 0) - (a.get("frame") or 0)
+    for h in (a, b):
+        if (not _reply_ok(h) or h.get("ok") is not True or type(h.get("pid")) is not int or h["pid"] <= 0
+                or type(h.get("frame")) is not int or h["frame"] < 0):
+            return {CALL_FAILED: "missing or invalid game identity or frame counter"}
+    if any(a.get(k) != b.get(k) for k in ("pid", "exe", "vr")) or not math.isfinite(t1 - t0) or t1 <= t0:
+        return {CALL_FAILED: "game changed or invalid monotonic interval"}
+    df = b["frame"] - a["frame"]
     if df <= 0:
         return {CALL_FAILED: f"frame counter did not advance ({a.get('frame')} -> "
                              f"{b.get('frame')}) — main thread stalled or paused"}

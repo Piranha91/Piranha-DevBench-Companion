@@ -830,7 +830,8 @@ def video_live(args):
         def verify():
             v = db.video_verify_marks(r["path"])
             return (f"offset {v['offset_ms']} ms, jitter "
-                    f"{(v['calibration'] or {}).get('jitter_ms')} ms, {len(v['rows'])} marks")
+                    f"{(v['calibration'] or {}).get('jitter_ms')} ms, {v['verified']} verified, "
+                    f"{v['transitions']} transitions, {v['skipped']} skipped")
         check("video-marks-verified-against-file", verify)
     elif r:
         report("video-marks-verified-against-file", "SKIP", "no ffmpeg (DBH_FFMPEG)")

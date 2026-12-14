@@ -19,6 +19,17 @@ from this reference.
 | `assert_arm(present=[...], absent=[...])` | Verify loaded plugins, with a known-present control |
 | `restore_plugins` / `restore_loadorder` | Restore the specified baseline and report the change |
 
+Record each file's startup SHA-256 **before** changing it. `select_profile`, `set_arm` and
+a changed `restore_loadorder` return `backup` and `backup_sha256`. Within one driver the
+first snapshot survives repeated switches. Resolve an existing backup before a new run.
+For an interrupted driver, compare the current file with the last recorded state, verify the
+path and obtain authority to restore. Use the digest in the original startup record with
+`select_profile(instance, restore=True, backup_sha256=digest)` or
+`restore_plugins(instance, profile, backup_sha256=digest)`. Computing a new digest from an
+untrusted backup cannot establish its origin. Keep both files if the baseline is uncertain.
+`restore_loadorder` copies from the reference profile. Archive its separate rollback copy
+after comparing the result to the intended baseline.
+
 `bShowTutorials` and `bDisableAutoVanityMode` belong in `skyrim.ini` under their respective
 sections, not a same-named section in `skyrimprefs.ini`. DevBench 1.33+ also blocks the idle auto-vanity
 camera itself (config `disableVanityCamera`, default true; upstream says the INI cannot hold it off). With both on, the
@@ -32,11 +43,23 @@ established to remove the game's modal wait. Confirm prompt removal in game on a
 
 ## Readiness and state
 
-`configure` chooses port/runtime discovery and shot directory. `wait_ready` polls lifecycle;
-`health_check` checks process identity but can include a failed `devbenchVersion` query.
-Inspect that field explicitly. Use loaded-state and advancing-clock/frame checks for the stage
-being measured; avoid treating main-menu limitations as proof of a broken loaded-game API.
+Select the runtime with `configure`. Use `launch(shortcut, expected_instance=instance)` to
+check the shortcut target before creation. Its PID belongs to Mod Organizer. In that same
+driver, `wait_ready` or `health_check` links DevBench's game PID, executable and VR flag to
+the Windows process and its ancestry. If an intermediate launcher has already exited, that
+link can be impossible to establish. Stop and verify the intended instance independently.
+For an operator-approved attachment, pass the independently confirmed **game** PID to
+`attach_game(pid)`. Never fill it from the server's own reply alone.
 
+`teardown()` checks identity before requesting exit. After the grace period it can terminate
+only the recorded process, with creation time verified on the same Windows handle. It
+checks for exit and releases the launch's lease. A game that already exited requires no
+quit request. Missing ownership, a changed endpoint or a reused PID is a refusal. Preserve
+that result, check for remaining processes and continue independent cleanup. A crashed
+trial still fails if its cleanup succeeds.
+
+Check `health_check()["devbenchVersion"]` for a version string. A failure marker here
+means the main-thread read was unavailable even if the health endpoint answered.
 Before a helper whose first action needs the main thread, wait for a successful harmless
 main-thread query at the required stage. For a fresh game, `inspect kind=scene` must answer
 successfully with no loaded cell before `new_game_at_cell`; an HTTP 504 is not that answer.
@@ -44,10 +67,15 @@ During this bounded startup barrier only, preserve transient busy/timeout respon
 within a deadline. Do not convert them to empty scene data, load an old save, or apply automatic
 retries to mutation calls. A completed lifecycle wait alone does not pass this barrier.
 
-`new_game_at_cell` / `new_game_at_ref` require main-menu state. `goto_cell` crosses cells;
-`move_within_cell` uses an atomic marker move with a postcondition. `unpause` clears permitted
-menus and proves clock movement; `assert_running` detects rather than changes state.
-`protect_body` logs protective toggles. A returned failure marker from a measurement helper
+Use `require_main_menu()` before a fresh game. A missing cell needs a positive Main Menu
+notice or menu listing. `loaded()` raises on an unknown read or unnamed cell. The fresh-game
+helpers check the console acknowledgement and settled cell. `new_game_at_ref` also checks
+the reference's parent cell. `goto_cell` waits for the intended EditorID once, confirms the
+same FormID after settling and uses the in-cell marker move. The legacy `tries` argument
+does not authorize a repeated teleport. Missing landing or survival data fails the trial.
+`game_fps` returns `CALL-FAILED` for an invalid counter, changed game or unusable interval.
+`unpause` clears permitted menus and proves clock movement. `assert_running` observes
+without intervention. `protect_body` logs protective toggles. A returned failure marker from a measurement helper
 must become a refusal in the caller, never a false negative.
 
 ## Bounded orchestration
@@ -116,7 +144,10 @@ Start Menu, running process, default directory and PATH; `ffmpeg_find` checks in
 An absent default folder is not proof OBS is missing. Enabling its websocket or installing it
 is a user application change and needs authority if none exists.
 
-1. Use `video_setup` only when setup is needed, with the appropriate application state/authority.
+1. Begin with OBS closed. Keep setup, start, mark, stop and close in one driver. The harness
+   checks its own process handle and the local IPv4 websocket's owning PID. It refuses
+   an existing OBS instance, ambiguous ownership, an active stream or an unrelated recording.
+   Use `video_setup` only when setup is needed, with the appropriate application state/authority.
    It creates the harness profile/collection. Launch it directly with `obs_launch`; do not switch
    a running user's collection. Preserve the user's state for restoration after exit.
    Before the first setup on a new machine, set `video.canvas` to the game's resolution and,
@@ -129,13 +160,18 @@ is a user application change and needs authority if none exists.
    separation for verification. Do not replace a failed mark with a guessed video timestamp.
 4. `video_stop()` preserves the file and checks structure/decode. `video_verify_marks(path)`
    verifies correlation; `video_calibrate` measures timing offset from the file. The verifier's
-   first argument is the recording path. A nonpassing verifier invalidates the required witness.
+   first argument is the recording path. Leave more than twice `lead_ms` between consecutive
+   marks and include an interior mark. Record `verified` (after-frame seen), `skipped`
+   (including the terminal mark) and `transitions` (both sides checked). Zero transitions
+   raises an inconclusive result. A skipped mark cannot support a required observation.
 5. Use `video_ms_at(wall, marks, offset)` and `video_frame` to inspect actual test transitions.
    Keep sample time, mark log, raw recording and clip linked. The output-duration counter alone
    is not frame-accurate timing.
-6. `obs_close()` closes the harness process and restores the user's pair after exit. If a run
-   was interrupted mid-output, inspect ownership and output status before using the websocket's
-   stop operation. Do not stop an unrelated output or silently adopt someone else's session.
+6. `obs_close()` closes the owned process and restores the user's pair after exit. If the
+   driver died, preserve the recording and `obs-session.json` for manual recovery. Verify the
+   process and obtain authorization before touching any output. After OBS exits, compare and
+   restore the saved selection, then archive the resolved state file. Another process cannot
+   use the file to take control.
 
 Known starting configuration: game-capture window mode with executable matching. Search the
 findings before replacing it with "any fullscreen" or enabling fallback. A regression calls

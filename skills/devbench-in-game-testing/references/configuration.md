@@ -14,7 +14,7 @@ listed at the end of this page.
 |---|---|---|---|
 | `DEVBENCH_PORT` | `base_url` | DevBench's port | the port in `DEVBENCH_RUNTIME_JSON`, then DevBench's own `%LOCALAPPDATA%\devbench\se\runtime.json` mirror (DevBench 1.18.1+), then 8920; on the VR runtime the `vr` mirror, then 8921 |
 | `DEVBENCH_RUNTIME_JSON` | `base_url` | Path of the game's `Data/SKSE/Plugins/devbench/runtime.json` | as above |
-| `DEVBENCH_RUNTIME` | `runtime`, and through it `base_url`, `health_check`, `launch`, `teardown` and the window helpers | `se` (flat Special or Anniversary Edition) or `vr` (Skyrim VR); any other value is refused | `se`, with nothing expected of the game that answers |
+| `DEVBENCH_RUNTIME` | `runtime`, and through it `base_url`, `health_check`, `launch`, `teardown` and the window helpers | `se` (flat Special or Anniversary Edition) or `vr` (Skyrim VR); any other value is refused | `se` for launch and attachment. A standalone read without a selected runtime can supply explicit expectations |
 | `DEVBENCH_LAUNCH` | `launch` | Path of the MO2 shortcut (`.lnk`) that starts the game | `launch()` needs the shortcut passed, and refuses otherwise |
 | `DEVBENCH_WATCH` | `launch`, `launch_window` | `1` leaves the game window up instead of minimizing it; `0` minimizes it | minimized on the flat runtime, left up on VR |
 | `DBH_CONFIG` | `video_configure` | Path of the machine's JSON file, below | the two settings below, then a search |
@@ -129,7 +129,8 @@ whatever its environment. See [the machine lock](machine-lock.md).
 
 - `%LOCALAPPDATA%\dbharness\obs-session.json` (the system temp folder when `LOCALAPPDATA` is unset):
   which OBS profile and collection to give back to the user, so a crashed run can still be restored.
-  Any copy of this harness on the machine shares it.
+  Copies share the recovery file. It does not transfer control of the OBS session. See
+  [OBS recovery](harness-operations.md#obs-recording-lifecycle).
 - `%LOCALAPPDATA%\dbharness\runs` (or the folder `DBH_RUNLOG_DIR` or `DBH_DATA_DIR` names): the run
   log's store. One line per finished harness wait or held job in `history.jsonl`, one event file per
   run, and a snapshot while a run is active. It records operation names, durations, counts and notes;
@@ -140,7 +141,8 @@ whatever its environment. See [the machine lock](machine-lock.md).
   See [the machine lock](machine-lock.md). A lease file records the instance folder's path.
 - `%LOCALAPPDATA%\dbharness\steamvr-session.json` and `steamvr-session.vrsettings` beside it, only
   between `steamvr_headless_begin()` and `steamvr_headless_end()`: where SteamVR's settings file is,
-  its hash, and the byte copy to put back.
+  its hash, and the byte copy to put back. A malformed record or orphan copy needs manual
+  review. The restore checks the copy against the startup hash before replacing the destination.
 - SteamVR's settings file, only through those two calls: changed by the first and restored, byte
   for byte, by the second.
 - OBS's own files, only through the documented OBS lifecycle in
