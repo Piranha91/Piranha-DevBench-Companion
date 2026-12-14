@@ -51,6 +51,14 @@ class _LeaseHome(unittest.TestCase):
     """Each test gets a scratch lock home, so no lease is written to the machine's own."""
 
     def setUp(self):
+        session = patch.object(db, "_session", {})
+        session.start()
+        self.addCleanup(session.stop)
+        if not isinstance(self, LiveLaunchTests):
+            identity = patch.object(db, "_process_identity",
+                                    lambda pid: dict(pid=pid, exe="ModOrganizer.exe", created=10, parent=1))
+            identity.start()
+            self.addCleanup(identity.stop)
         self.home = tempfile.mkdtemp(prefix="dbh-lease-home-")
         self.addCleanup(shutil.rmtree, self.home, True)
         p = patch.dict(os.environ, {"IDLE_LOCK_PRIVATE_HOME": self.home})
@@ -65,9 +73,16 @@ class _LeaseHome(unittest.TestCase):
 class LaunchOutsideJobTests(_LeaseHome):
     def test_c2510_still_in_a_job_is_stopped_and_refused(self):
         stopped = []
+
+        def identity(pid, *, terminate=None):
+            if terminate:
+                self.assertEqual(terminate["pid"], pid)
+                stopped.append(pid)
+            return dict(pid=pid, exe="ModOrganizer.exe")
+
         with patch.object(db.subprocess, "run", fake_run()), \
              patch.object(db, "in_any_job", lambda pid=None: True), \
-             patch.object(db, "_terminate", stopped.append), \
+             patch.object(db, "_process_identity", identity), \
              patch.object(db, "launch_window", lambda watch=None: self.fail("C2510: the window step ran")):
             with self.assertRaises(db.HarnessError) as cm:
                 db.launch("C:/lab/SKSE.lnk", watch=True)

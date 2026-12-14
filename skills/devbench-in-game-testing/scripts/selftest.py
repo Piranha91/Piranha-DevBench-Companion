@@ -11,9 +11,11 @@ three deliberate failures the module exists to catch:
 
 Run it with the game at the MAIN MENU (fresh launch, nothing loaded):
 
-    python selftest.py [--port N | --runtime-json PATH] [--shot-dir DIR]
+    python selftest.py --offline-only
+    python selftest.py --video-only
+    python selftest.py --game-pid PID [--port N | --runtime-json PATH] [--shot-dir DIR]
                        [--cell-a WhiterunDragonsreach] [--cell-b WhiterunBanneredMare]
-                       [--skip-danger] [--teardown] [--video | --video-only]
+                       [--skip-danger] [--teardown] [--video]
 
 It starts a NEW GAME (vanilla cells by default), so nothing from an existing
 session survives into it. --skip-danger omits the deliberate fall.
@@ -319,24 +321,31 @@ def offline():
     def teardown_clean_and_forced():
         # 1.19.0 (#88) stops the DLL tearing its server down at exit, so qqq
         # should end the process by itself; teardown must say which happened.
-        real = (db._game_pids, db._terminate, db.time.sleep)
-        try:
-            db.time.sleep = lambda s: None
-            polls = iter([["111"], ["111"], []])
-            killed = []
-            db._game_pids = lambda exe: next(polls, [])
-            db._terminate = killed.append
-            with _Stub({("console", "exec"): {"queued": True}}):
-                r = db.teardown(clean_wait=30)
-            assert r and r["forced"] is False and not killed, (r, killed)
-            alive = {"111"}
-            db._game_pids = lambda exe: sorted(alive)
-            db._terminate = lambda pid: (killed.append(pid), alive.discard(pid))
-            with _Stub({("console", "exec"): {"queued": True}}):
+        from unittest.mock import patch
+        game = dict(pid=111, exe=db.game_exe(), created=1, parent=22)
+        h = dict(pid=111, ok=True, exe=db.game_exe(), vr=db.runtime() == "vr")
+        for forced in (False, True):
+            alive = [game]
+            stopped = []
+
+            def identity(pid, *, terminate=None):
+                assert pid == game["pid"]
+                if terminate is not None:
+                    assert terminate == game
+                    stopped.append(pid)
+                    return alive.pop()
+                return alive[0] if alive else None
+
+            def quit_game(tool, args, **kw):
+                assert tool == "console" and args["command"] == "qqq"
+                if not forced:
+                    alive.clear()
+                return {"queued": True}
+
+            with patch.object(db, "_session", {"game": game}), patch.object(db, "post", quit_game), \
+                    patch.object(db, "_process_identity", identity), patch.object(db, "health", return_value=h):
                 r = db.teardown(clean_wait=0)
-            assert r and r["forced"] is True and killed == ["111"], (r, killed)
-        finally:
-            db._game_pids, db._terminate, db.time.sleep = real
+                assert r["forced"] is forced and stopped == ([111] if forced else []), (r, stopped)
         return "clean exit is not forced; a lingering pid is terminated and reported"
     check("teardown-reports-forced", teardown_clean_and_forced)
 
@@ -448,13 +457,7 @@ def offline():
             open(os.path.join(md, "Scripts", db.SURVIVAL_SCRIPT), "wb").write(b"\0")
         return root, "TestProfile"
 
-    busy_now = db._exe_running(*db.MO2_EXES)
-
     def popup_apply():
-        if busy_now:
-            report("popup-preflight-applies-and-is-idempotent", "SKIP",
-                   f"{busy_now} running — the write path refuses by design")
-            return None
         root, prof = _fake_instance()
         try:
             pre = db.popup_preflight(root, prof)
@@ -509,10 +512,6 @@ def offline():
         # DIFFERENT four keys, so a copy there is inert, not an override. Treating
         # it as a winner would refuse the fix that works over a line that does
         # nothing — so this asserts the write happens and the stray is flagged.
-        if busy_now:
-            report("popup-treats-a-prefs-copy-as-inert-not-a-winner", "SKIP",
-                   f"{busy_now} running — the write path refuses by design")
-            return None
         root, prof = _fake_instance()
         p = os.path.join(root, "profiles", prof, "skyrimprefs.ini")
         open(p, "a", encoding="utf-8", newline="\n").write("\n[Interface]\nBSHOWTUTORIALS = 1\n")
@@ -590,7 +589,6 @@ def offline():
           "Base.esp\nPatch.esp\nDep2.esp\nDep1.esp\nGrand.esp\nOther.esp\n")
         return root
 
-    mo2_busy = db._exe_running(*db.MO2_EXES)
 
     def arm_closure():
         root = _arm_instance()
@@ -630,9 +628,6 @@ def offline():
     expect_raise("plugin-masters-refuses-a-non-plugin", not_a_plugin)
 
     def arm_write():
-        if mo2_busy:
-            report("set-arm-writes-and-restores", "SKIP", f"{mo2_busy} running — the write path refuses by design")
-            return None
         root = _arm_instance()
         try:
             ppath = os.path.join(root, "profiles", "Arm", "plugins.txt")
@@ -652,9 +647,6 @@ def offline():
     check("set-arm-writes-and-restores", arm_write)
 
     def select_profile_roundtrip():
-        if mo2_busy:
-            report("select-profile-and-restore", "SKIP", f"{mo2_busy} running")
-            return None
         root = _arm_instance()
         try:
             ini = os.path.join(root, "ModOrganizer.ini")
@@ -673,17 +665,12 @@ def offline():
     def select_profile_missing():
         root = _arm_instance()
         try:
-            if mo2_busy:
-                raise db.HarnessError("skipped: MO2 running (the refusal is the same class)")
             return db.select_profile(root, "NoSuchProfile")
         finally:
             shutil.rmtree(root, ignore_errors=True)
     expect_raise("select-profile-refuses-a-missing-profile", select_profile_missing)
 
     def loadorder_restore():
-        if mo2_busy:
-            report("restore-loadorder-diff", "SKIP", f"{mo2_busy} running")
-            return None
         root = _arm_instance()
         try:
             r = db.restore_loadorder(root, "Arm", "Ref")
@@ -880,7 +867,8 @@ def live(args):
     expect_raise("wrong-exe-refused",
                  lambda: db.health_check(expect_exe="DefinitelyNotAGame"))
 
-    check("wait-ready", lambda: db.wait_ready(limit=120).get("lastLifecycle"))
+    if not check("wait-ready", lambda: db.wait_ready(limit=120)):
+        return
 
     def version_recorded():
         # which DevBench measured this run must be in the health record, as a
@@ -890,11 +878,8 @@ def live(args):
         return f"DevBench {v}"
     check("health-records-devbench-version", version_recorded)
 
-    if db.loaded():
-        report("main-menu-precondition", "FAIL",
-               f"a game is already loaded ({db.loaded()}); relaunch and rerun")
+    if not check("main-menu-precondition", db.require_main_menu):
         return
-    report("main-menu-precondition", "PASS", "nothing loaded")
 
     # -- new game, and the refusals that protect the fresh-game rule --------
     cell_a = check("new-game-at-cell", lambda: db.new_game_at_cell(args.cell_a))
@@ -1034,8 +1019,7 @@ def live(args):
             return f"clone still resolves, at {p}"
         check("spawned-clone-survives-travel", guard_readable)
 
-    if args.teardown:
-        check("teardown", lambda: db.teardown())
+
 
 
 def main():
@@ -1048,6 +1032,7 @@ def main():
     ap.add_argument("--offline-only", action="store_true")
     ap.add_argument("--skip-danger", action="store_true",
                     help="skip the deliberate fall-through-the-world check")
+    ap.add_argument("--game-pid", type=int, help="independently confirmed game PID to authorize")
     ap.add_argument("--teardown", action="store_true",
                     help="shut the game down at the end")
     ap.add_argument("--video", action="store_true",
@@ -1055,14 +1040,34 @@ def main():
     ap.add_argument("--video-only", action="store_true",
                     help="run only the offline checks and the OBS session-video half")
     args = ap.parse_args()
+    if args.offline_only and (args.video or args.video_only or args.game_pid or args.teardown):
+        ap.error("--offline-only cannot be combined with live operations")
+    if args.video_only and (args.game_pid or args.teardown):
+        ap.error("--video-only cannot be combined with game control")
+    if not (args.offline_only or args.video_only) and not args.game_pid:
+        ap.error("live checks require --game-pid PID for the operator-approved game")
     db.configure(port=args.port, runtime_json=args.runtime_json,
                  shot_dir=args.shot_dir, recording="selftest")
 
-    offline()
+    # Only temporary files are used by offline(). Simulate an idle inventory
+    # for those instances, including when a real MO2 is open elsewhere.
+    from unittest.mock import patch
+    with patch.object(db, "_exe_running", return_value=[]), patch.object(db, "_mo2_processes", return_value=[]), \
+            patch.object(db, "_lock_tool", return_value=None):
+        offline()
     if args.video or args.video_only:
-        video_live(args)
+        try:
+            video_live(args)
+        finally:
+            if db._video.get("proc"):
+                check("obs-close-after-interruption", db.obs_close)
     if not (args.offline_only or args.video_only):
-        live(args)
+        if check("attach-game", lambda: db.attach_game(args.game_pid)):
+            try:
+                live(args)
+            finally:
+                if args.teardown:
+                    check("teardown", db.teardown)
 
     fails = [r for r in RESULTS if r[1] == "FAIL"]
     skips = [r for r in RESULTS if r[1] == "SKIP"]

@@ -1,0 +1,209 @@
+"""Offline lifecycle, world state and evidence regressions. No live application access."""
+import hashlib
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+import dbharness as db
+
+
+GAME = dict(pid=73, parent=12, exe="SkyrimSE.exe", created=100)
+LAUNCHER = dict(pid=12, parent=1, exe="ModOrganizer.exe", created=50)
+HEALTH = dict(ok=True, pid=73, exe="SkyrimSE.exe", vr=False, lastLifecycle="dataLoaded")
+MENU = {"cell": None, "blockedBy": [{"name": "Main Menu"}]}
+TARGET = {"cell": {"editorId": "Target", "formId": "0x1"}}
+OLD = {"cell": {"editorId": "Old", "formId": "0x2"}}
+BUSY = {"_httpError": 504, "error": "queued task abandoned (main thread busy)"}
+
+
+class Fixture(unittest.TestCase):
+    def mock(self, obj, name, *args, **kw):
+        p = patch.object(obj, name, *args, **kw)
+        self.addCleanup(p.stop)
+        return p.start()
+
+    def setUp(self):
+        self.mock(db, "_cfg", dict(db._cfg, runtime="se"))
+        self.mock(db, "_RUNLOG", None)
+        self.mock(db, "_session", {})
+        self.mock(db, "shot", return_value={})
+        self.post = self.mock(db, "post", return_value={"queued": True})
+        self.health = self.mock(db, "health", return_value=HEALTH)
+        self.mock(db, "release_instance", return_value=[])
+
+
+class TestSessionSafety(Fixture):
+    def test_no_identity_no_quit_no_kill(self):
+        with patch.object(db, "_process_identity") as inspect:
+            with self.assertRaises(db.HarnessError):
+                db.teardown()
+            inspect.assert_not_called()
+        self.health.assert_not_called()
+        self.post.assert_not_called()
+
+    def test_launch_binds_through_loader_and_rejects_unrelated_endpoint(self):
+        db._session.update(launcher=LAUNCHER)
+        loader = dict(pid=23, parent=12, exe="loader.exe", created=65)
+        game = dict(GAME, parent=23)
+        table = {12: LAUNCHER, 23: loader, 73: game}
+        self.mock(db, "_process_identity", side_effect=table.get)
+        for replacement in (None, dict(loader, created=120), dict(loader, parent=55)):
+            table[23] = replacement
+            with self.assertRaises(db.HarnessError):
+                db.wait_ready()
+            self.assertNotIn("game", db._session)
+        table[23] = loader
+        self.assertEqual(db.wait_ready()["pid"], game["pid"])
+        self.assertEqual(db._session["game"], game)
+        self.health.return_value = dict(HEALTH, pid=99)
+        with self.assertRaises(db.HarnessError):
+            db.teardown()
+        self.post.assert_not_called()
+
+    def test_recorded_exit_ends_boot_and_cell_waits_without_another_request(self):
+        db._session.update(game=GAME)
+        self.mock(db, "_process_identity", return_value=None)
+        with self.assertRaisesRegex(db.HarnessError, "exited"):
+            db.wait_ready()
+        with self.assertRaisesRegex(db.HarnessError, "exited"):
+            db.wait_loaded()
+        self.assertTrue(db.teardown()["exited"])
+        self.health.assert_not_called()
+        self.post.assert_not_called()
+
+    def test_unapproved_pid_and_reuse_refused(self):
+        identity = self.mock(db, "_process_identity", return_value=GAME)
+        with self.assertRaises(db.HarnessError):
+            db.attach_game(99)
+        self.assertEqual(db.attach_game(73), GAME)
+        identity.return_value = dict(GAME, created=200)
+        with self.assertRaisesRegex(db.HarnessError, "reused"):
+            db.teardown()
+        self.post.assert_not_called()
+
+    def test_forced_shutdown_ignores_second_process_and_checks_handle(self):
+        table = {73: GAME, 99: dict(GAME, pid=99)}
+
+        def identity(pid, *, terminate=None):
+            if terminate:
+                self.assertEqual(terminate, GAME)
+                return table.pop(pid)
+            return table.get(pid)
+
+        self.mock(db, "_process_identity", side_effect=identity)
+        self.mock(db, "_game_pids", return_value=["73", "99"])
+        db.attach_game(73)
+        self.assertTrue(db.teardown(clean_wait=0)["forced"])
+        self.assertEqual(list(table), [99])
+        self.assertEqual(self.post.call_args.args[1]["command"], "qqq")
+        db.release_instance.assert_not_called()
+
+    @unittest.skipUnless(os.name == "nt", "real Windows process handles")
+    def test_same_handle_checks_with_a_disposable_python_child(self):
+        with subprocess.Popen([sys.executable, "-c", "import time; time.sleep(45)"]) as proc:
+            try:
+                child = db._process_identity(proc.pid)
+                self.assertEqual(child["parent"], os.getpid())
+                self.assertTrue(db._descendant(child, db._process_identity(os.getpid())))
+                with self.assertRaises(db.HarnessError):
+                    db._process_identity(proc.pid, terminate=dict(child, created=0))
+                self.assertIsNone(proc.poll())
+                db._process_identity(proc.pid, terminate=child)
+                self.assertEqual(proc.wait(timeout=5), 1)
+                self.assertIsNone(db._process_identity(proc.pid))
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+
+    def test_each_logging_failure_leaves_cleanup_and_refusals_intact(self):
+        lease = {"instance": "fixture", "token": "example"}
+        self.mock(db, "_runlog_state", {})
+        self.mock(db, "_process_identity", return_value=GAME)
+        for name in ("Run", "stage", "liveness", "note", "tally", "complete", "refuse", "fail",
+                     "__enter__", "__exit__"):
+            with self.subTest(name=name):
+                db._runlog_state.clear()
+                adapter = Mock()
+                if name == "Run":
+                    adapter.Run.side_effect = OSError()
+                elif name.startswith("__"):
+                    setattr(adapter.Run.return_value, name, Mock(side_effect=OSError()))
+                else:
+                    getattr(adapter.Run.return_value, name).side_effect = OSError()
+                db._RUNLOG = adapter
+                db._session.update(game=GAME, lease=lease)
+                db._process_identity.return_value = GAME
+                self.post.side_effect = lambda *a, **kw: setattr(db._process_identity, "return_value", None)
+                self.assertTrue(db.teardown()["exited"])
+                db.release_instance.assert_called_once_with(lease)
+                db.release_instance.reset_mock()
+                self.post.assert_called_once()
+                self.post.reset_mock()
+                with db._SafeRun(adapter, "selftest"):
+                    pass
+                with db._op("test") as op:
+                    op.alive(every=0)
+                for exc in (ValueError, db.HarnessError):
+                    with self.assertRaisesRegex(exc, "original"):
+                        with db._op("test"):
+                            raise exc("original")
+                self.assertIn("last_error", db.runlog_status())
+
+
+class WorldState(Fixture):
+    def setUp(self):
+        super().setUp()
+        self.mock(db.time, "sleep")
+        self.mock(db, "clear_modals", return_value=True)
+        self.mock(db, "player_dead", return_value=False)
+        self.scene = self.mock(db, "scene")
+
+    def test_unknown_or_unnamed_never_authorizes_fresh_game(self):
+        for r in (BUSY, {"_transport": "offline"}, {"cell": {"formId": "0x2"}}, OLD, {}, {"cell": None}):
+            self.scene.return_value = r
+            for fn in (db.new_game_at_cell, db.new_game_at_ref):
+                with self.assertRaises(db.HarnessError):
+                    fn("Target")
+        self.assertFalse(any(c.args[0] == "console" for c in self.post.call_args_list))
+
+    def test_rejected_command_does_not_poll_a_stale_destination(self):
+        for ack in (BUSY, {}, {"queued": False}, {"completed": True, "error": "refused"}):
+            self.scene.side_effect = [MENU]
+            self.post.return_value = ack
+            with self.assertRaisesRegex(db.HarnessError, "acknowledgement"):
+                db.new_game_at_cell("Target")
+
+    def test_confirmed_fresh_start_and_changed_cell_after_settle(self):
+        self.scene.side_effect = [MENU, BUSY, TARGET, TARGET, TARGET]
+        self.assertEqual(db.new_game_at_cell("target"), "Target")
+        self.scene.side_effect = [MENU, TARGET, TARGET, {"cell": dict(TARGET["cell"], formId="0x3")}]
+        with self.assertRaisesRegex(db.HarnessError, "cell changed"):
+            db.new_game_at_cell("Target")
+
+    def test_wrong_cell_timeout_never_stages_matching_coordinates(self):
+        self.scene.return_value = OLD
+        move = self.mock(db, "move_within_cell", return_value=(1, 2, 3))
+        self.mock(db.time, "monotonic", side_effect=[0, 1, 121, 122])
+        with self.assertRaisesRegex(db.HarnessError, "intended cell"):
+            db.goto_cell("Target", 1, 2, 3)
+        move.assert_not_called()
+        self.post.assert_called_once()
+
+    def test_landing_and_survival_require_positive_readings(self):
+        self.scene.return_value = TARGET
+        self.mock(db, "marker", return_value="0x44")
+        self.mock(db, "pos", return_value=(1, 2, 3))
+        self.mock(db, "player_falling", return_value=(None, []))
+        with self.assertRaises(db.HarnessError):
+            db.goto_cell("Target", 1, 2, 3)
+        db.player_falling.return_value = False, [3, 3, 3]
+        db.player_dead.return_value = None
+        with self.assertRaisesRegex(db.HarnessError, "survival"):
+            db.goto_cell("Target", 1, 2, 3)
+        db.player_dead.return_value = False
+        self.assertEqual(db.goto_cell("Target", 1, 2, 3), (1, 2, 3))
+        self.assertTrue(all(c.args[1]["command"].startswith("player.moveto ") for c in self.post.call_args_list))

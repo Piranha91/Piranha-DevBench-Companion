@@ -124,11 +124,13 @@ class RuntimeTests(_Box):
             asked.append(name)
             return []
         db.configure(runtime="vr")
-        with patch.object(db, "_game_pids", no_pids), patch.object(db, "post", lambda *a, **k: {}), \
-                patch.object(db, "release_instance", lambda *a, **k: []):
+        game = dict(pid=1234, exe="SkyrimVR.exe", created=10, parent=1)
+        with patch.object(db, "_session", {"game": game}), patch.object(db, "_process_identity", return_value=None):
+            with self.assertRaises(db.HarnessError):
+                db.teardown("SkyrimSE.exe")
             r = db.teardown()
         self.assertTrue(r["exited"])
-        self.assertEqual(set(asked), {"SkyrimVR.exe"})
+        self.assertEqual(r["pid"], game["pid"])
         with patch.object(db, "_pids_of", no_pids):
             del asked[:]
             self.assertIsNone(db.game_window())

@@ -56,10 +56,12 @@ stdlib-only; frame reads shell out to an ffmpeg binary (DBH_FFMPEG).
 """
 import base64
 import difflib
+import functools
 import hashlib
 import json
 import math
 import os
+from pathlib import Path
 import re
 import shutil
 import socket
@@ -290,7 +292,7 @@ def configure(port=None, runtime_json=None, shot_dir=None, recording=None, runti
         _cfg["base"] = f"http://127.0.0.1:{int(port)}"
     elif runtime_json:
         _cfg["base"] = "http://127.0.0.1:{}".format(
-            json.load(open(runtime_json))["port"])
+            json.loads(Path(runtime_json).read_text(encoding="utf-8-sig"))["port"])
     if shot_dir:
         _cfg["shot_dir"] = shot_dir
     if recording:
@@ -314,7 +316,7 @@ def base_url():
             _cfg["base_from_mirror"] = True
         if rj and os.path.exists(rj):
             try:
-                port = json.load(open(rj)).get("port")
+                port = json.loads(Path(rj).read_text(encoding="utf-8-sig")).get("port")
             except Exception:
                 port = None
     _cfg["base"] = f"http://127.0.0.1:{port or RUNTIMES[runtime()]['port']}"
@@ -373,8 +375,10 @@ def papyrus(script, fn, form=None, args=None, timeout_ms=8000, http_timeout=None
 def ret(script, fn, form=None, args=None, timeout_ms=8000):
     """The returned value, or {"CALL-FAILED": why} — never a silent None."""
     r = papyrus(script, fn, form, args, timeout_ms)
-    if "returned" in r:
+    if _reply_ok(r) and "returned" in r and r.get("called", True) is True:
         return r["returned"]
+    if not isinstance(r, dict):
+        return {CALL_FAILED: r}
     why = {k: r.get(k) for k in ("error", "_httpError", "message") if k in r}
     return {CALL_FAILED: why or r}
 
@@ -420,8 +424,115 @@ def _fail(msg, checkpoint=None):
 
 # ---------------------------------------------------------------- lifecycle --
 
-def health():
-    return get("/api/health")
+def health(timeout=10):
+    return get("/api/health", timeout=timeout)
+
+
+# One driver owns one session. A pid alone cannot distinguish a recycled id.
+_session = {}
+
+
+def _process_identity(pid, *, terminate=None):
+    """Read pid, creation ticks, image and parent from one live Windows handle.
+    Return None only for an exited process. Force only on that same checked handle."""
+    import ctypes as ct
+    from ctypes import wintypes as wt
+    if type(pid) is not int or not 0 < pid <= 0xffffffff:
+        raise HarnessError(f"invalid process id {pid!r}")
+    k = ct.WinDLL("kernel32", use_last_error=True)
+    k.OpenProcess.restype = wt.HANDLE
+    # SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION [| PROCESS_TERMINATE]
+    h = wt.HANDLE(k.OpenProcess(0x101000 | int(terminate is not None), False, wt.DWORD(pid)))
+    if not h:
+        code = ct.get_last_error()
+        if code == 87:  # ERROR_INVALID_PARAMETER: no such process
+            return None
+        raise HarnessError(f"cannot open pid {pid}: Windows error {code}")
+    try:
+        wait = k.WaitForSingleObject(h, 0)
+        if wait == 0:
+            return None
+        times = [ct.c_ulonglong() for _ in range(4)]
+        path = ct.create_unicode_buffer(32768)
+        n = wt.DWORD(len(path))
+        # PROCESS_BASIC_INFORMATION ends in UniqueProcessId and InheritedFromUniqueProcessId.
+        info = (ct.c_size_t * 6)()
+        if (wait != 258 or not k.GetProcessTimes(h, *(ct.byref(t) for t in times))
+                or not k.QueryFullProcessImageNameW(h, 0, path, ct.byref(n))
+                or ct.WinDLL("ntdll").NtQueryInformationProcess(h, 0, info, ct.sizeof(info), None)
+                or info[4] != pid):
+            raise HarnessError(f"cannot establish identity of pid {pid}")
+        identity = {"pid": pid, "created": times[0].value, "exe": os.path.basename(path.value),
+                    "parent": info[5]}
+        if terminate is not None:
+            if identity != terminate:
+                raise HarnessError(f"pid {pid} changed identity before termination")
+            if not k.TerminateProcess(h, 1):
+                raise HarnessError(f"termination of pid {pid} failed: Windows error {ct.get_last_error()}")
+        return identity
+    finally:
+        k.CloseHandle(h)
+
+
+def _descendant(game, launcher):
+    """Check each parent while it exists. An exited intermediate is inconclusive."""
+    child = game
+    seen = set()
+    while child and child["pid"] not in seen:
+        if child == launcher:
+            return True
+        seen.add(child["pid"])
+        if not child["parent"] or child["created"] < launcher["created"]:
+            break
+        parent = _process_identity(child["parent"])
+        if not parent or parent["created"] > child["created"]:
+            break
+        child = parent
+    return False
+
+
+def _game_live(game):
+    current = _process_identity(game["pid"])
+    if current and current != game:
+        raise HarnessError(f"game pid {game['pid']} has been reused, refusing control")
+    return current is not None
+
+
+def _check_game_alive():
+    if _session.get("game"):
+        if not _game_live(_session["game"]):
+            raise HarnessError("the recorded game exited during the wait")
+    elif _session.get("launcher"):
+        launcher = _session["launcher"]
+        if _process_identity(launcher["pid"]) != launcher:
+            raise HarnessError("the launcher exited or changed before game identity could be verified")
+
+
+def _bind_endpoint(h, *, authorized_pid=None):
+    """Match both DevBench and Windows to this launch or an operator-supplied PID."""
+    pid = h.get("pid") if isinstance(h, dict) else None
+    expected = _session.get("game")
+    if (type(pid) is not int or pid <= 0 or not _reply_ok(h) or h.get("ok") is not True
+            or os.path.basename(str(h.get("exe"))).casefold() != game_exe().casefold()
+            or h.get("vr") is not RUNTIMES[runtime()]["vr"]
+            or (expected and pid != expected["pid"])
+            or (authorized_pid is not None and pid != authorized_pid)):
+        raise HarnessError(f"DevBench does not match the expected game (pid={pid}, runtime={runtime()})")
+    game = _process_identity(pid)
+    if not game or game["exe"].casefold() != game_exe().casefold() or (expected and expected != game):
+        raise HarnessError(f"cannot verify live game identity for pid {pid}")
+    if not expected and authorized_pid is None:
+        if not _session.get("launcher") or not _descendant(game, _session["launcher"]):
+            raise HarnessError(f"cannot link game pid {pid} to this launch, verify it before attach_game(pid)")
+    _session["game"] = game
+    return dict(game)
+
+
+def attach_game(pid):
+    """Authorize control and shutdown of one independently identified, operator-approved game."""
+    if type(pid) is not int or pid <= 0:
+        raise HarnessError("attach_game requires an explicit positive game PID")
+    return _bind_endpoint(health(), authorized_pid=pid)
 
 
 def health_check(expect_exe=None, expect_vr=None, log=None):
@@ -447,11 +558,13 @@ def health_check(expect_exe=None, expect_vr=None, log=None):
         expect_exe = expect_exe or RUNTIMES[chosen]["exe"]
         expect_vr = RUNTIMES[chosen]["vr"] if expect_vr is None else expect_vr
     h = health()
-    if not h.get("ok"):
+    if _session:
+        _bind_endpoint(h)
+    if not _reply_ok(h) or h.get("ok") is not True:
         raise HarnessError(f"DevBench health not ok: {h}")
     if expect_exe and expect_exe.lower() not in str(h.get("exe", "")).lower():
         raise HarnessError(f"wrong game: exe={h.get('exe')!r}, expected ~{expect_exe!r}")
-    if expect_vr is not None and bool(h.get("vr")) != bool(expect_vr):
+    if expect_vr is not None and h.get("vr") is not bool(expect_vr):
         raise HarnessError(f"wrong runtime: vr={h.get('vr')}, expected vr={expect_vr}")
     if h.get("lastLifecycle") == "dataLoaded" or h.get("playerLoaded"):
         # The main menu can still be loading at dataLoaded: on 1.32.0 the first state read
@@ -484,23 +597,29 @@ def wait_ready(limit=300, poll=5):
     with _op("wait_ready") as op:
         op.run.feature("limitSeconds", limit, "s")
         op.run.stage("boot", "waiting for the game to reach the main menu")
-        t0 = time.time()
+        deadline = time.monotonic() + limit
         last = None
         polls = 0
-        while time.time() - t0 < limit:
+        while (left := deadline - time.monotonic()) > 0:
+            _check_game_alive()
             try:
-                h = health()
-                last = h.get("lastLifecycle")
-                if last == "dataLoaded" or h.get("playerLoaded"):
-                    op.run.note(f"ready after {time.time() - t0:0.0f}s, {polls} poll(s)").tally(ok=1)
-                    return h
-            except OSError:
+                h = health(timeout=min(10, left))
+            except OSError as e:
+                last = str(e)
                 if _cfg.get("base_from_mirror"):
-                    _cfg["base"] = None     # the new server may not have rewritten it yet
+                    _cfg["base"] = None
+            else:
+                if _session:
+                    _bind_endpoint(h)
+                if not _reply_ok(h) or h.get("ok") is not True:
+                    raise HarnessError(f"unhealthy DevBench endpoint: {h}")
+                last = h.get("lastLifecycle")
+                if last == "dataLoaded" or h.get("playerLoaded") is True:
+                    op.run.note(f"ready after {polls} poll(s)").tally(ok=1)
+                    return h
             polls += 1
-            op.alive(f"lastLifecycle={last}; {time.time() - t0:0.0f}s elapsed; "
-                     "the game reports no internal load progress")
-            time.sleep(poll)
+            op.alive(f"lastLifecycle={last}, the game reports no internal load progress")
+            time.sleep(max(0, min(poll, deadline - time.monotonic())))
         raise HarnessError(f"game not ready after {limit}s (lastLifecycle={last})")
 
 
@@ -578,6 +697,13 @@ def _lock_tool():
     return mod
 
 
+def _bounded_run(argv, timeout=30):
+    try:
+        return subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise HarnessError(f"{argv[0]} did not finish: {e}") from e
+
+
 def _shortcut_target(lnk):
     """{target, cwd} of a shortcut, read without starting anything. HarnessError when it cannot be read."""
     q = lnk.replace("'", "''")
@@ -586,7 +712,7 @@ def _shortcut_target(lnk):
         "if (-not $s.TargetPath) { throw 'the shortcut has no target' }; "
         "$cwd=if ($s.WorkingDirectory) { $s.WorkingDirectory } else { Split-Path -Parent $s.TargetPath }; "
         "@{target=$s.TargetPath; cwd=$cwd} | ConvertTo-Json -Compress")
-    p = subprocess.run(["powershell", "-NoProfile", "-Command", script], capture_output=True, text=True)
+    p = _bounded_run(["powershell", "-NoProfile", "-Command", "$ErrorActionPreference='Stop'; " + script])
     if p.returncode != 0:
         raise HarnessError(f"could not read the shortcut {lnk!r}: {(p.stderr or p.stdout).strip()}")
     try:
@@ -603,8 +729,8 @@ def lease_instance(instance, purpose="dbharness.launch"):
 
     Postcondition: the lease file names this process as a running owner; otherwise HarnessError, naming the
     owner that has it. Cooperative: it stops only a tool that asks (launch() here, or `idle_lock.py lease take`).
-    (Verified offline 2026-12-04 against temporary folders and stand-in processes; not yet exercised around a
-    real Mod Organizer.)"""
+    (Verified with stand-ins and around one real Mod Organizer launch on 2026-12-04.
+    The profile write guards added 2026-12-13 have offline coverage only.)"""
     tool = _lock_tool()
     if tool is None:
         return None
@@ -649,16 +775,41 @@ def instance_lease_status():
         return {"available": True, "why": "the leases could not be listed: %s: %s" % (type(e).__name__, e), "leases": []}
 
 
-def _start_outside_job(lnk):
+def _driver_holds(instance):
+    """Identify a lease that belongs to an enclosing driver, so it alone releases it."""
+    status = instance_lease_status()
+    if status["available"] and status["why"]:
+        raise HarnessError(status["why"])
+    return any(os.path.normcase(os.path.abspath(row["instance"])) == os.path.normcase(os.path.abspath(instance))
+               and any(o["running"] and o["pid"] == os.getpid() for o in row["owners"])
+               for row in status["leases"])
+
+
+def _profile_write(fn):
+    """Serialize cooperating writers with launch, preserving an enclosing driver's lease."""
+    @functools.wraps(fn)
+    def guarded(instance, *args, **kwargs):
+        own = _driver_holds(instance)
+        lease = lease_instance(instance, purpose=fn.__name__)
+        try:
+            return fn(instance, *args, **kwargs)
+        finally:
+            if lease and not own:
+                release_instance(lease)
+    return guarded
+
+
+def _start_outside_job(lnk, expected_target):
     """Resolve the shortcut (target, arguments, working directory) and create that process through WMI,
     so its parent is WmiPrvSE rather than this process. Returns {target, args, cwd, rv, pid}.
 
     When the target is ModOrganizer.exe and a ModOrganizer.exe is already running, nothing is created
     and the reply is {target, args, cwd, busy: ["<pid> <path>", ...]}: see launch()."""
     q = lnk.replace("'", "''")
+    target = expected_target.replace("'", "''")
     script = (
         f"$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{q}'); "
-        "if (-not $s.TargetPath) { throw 'the shortcut has no target' }; "
+        f"if (-not $s.TargetPath -or $s.TargetPath -ine '{target}') {{ throw 'shortcut target changed' }}; "
         "$cmd='\"'+$s.TargetPath+'\" '+$s.Arguments; "
         "$cwd=if ($s.WorkingDirectory) { $s.WorkingDirectory } else { Split-Path -Parent $s.TargetPath }; "
         "$busy=@(); "
@@ -671,7 +822,7 @@ def _start_outside_job(lnk):
         "-Arguments @{CommandLine=$cmd; CurrentDirectory=$cwd}; "
         "@{target=$s.TargetPath; args=$s.Arguments; cwd=$cwd; rv=[int]$r.ReturnValue; pid=[int]$r.ProcessId} "
         "| ConvertTo-Json -Compress")
-    p = subprocess.run(["powershell", "-NoProfile", "-Command", script], capture_output=True, text=True)
+    p = _bounded_run(["powershell", "-NoProfile", "-Command", "$ErrorActionPreference='Stop'; " + script])
     if p.returncode != 0:
         raise HarnessError(f"could not start the shortcut {lnk!r}: {(p.stderr or p.stdout).strip()}")
     try:
@@ -680,11 +831,12 @@ def _start_outside_job(lnk):
         raise HarnessError(f"could not start the shortcut {lnk!r}: unreadable reply {p.stdout!r}")
 
 
-def launch(shortcut=None, watch=None):
+def launch(shortcut=None, watch=None, *, expected_instance=None):
     """Start the game through an MO2 shortcut (.lnk path, or set
     DEVBENCH_LAUNCH), then minimize its window unless `watch` (or
     DEVBENCH_WATCH=1): see launch_window(). Returns that window read-back
-    plus the started `pid`; follow with wait_ready(). The window takes the
+    plus the launcher's `pid`. Pass expected_instance to pin the shortcut to
+    its Mod Organizer folder. Follow with wait_ready(). The window takes the
     foreground for a few seconds before it is minimized. Needs
     bAlwaysActive=1. Windows-only.
 
@@ -702,10 +854,11 @@ def launch(shortcut=None, watch=None):
     lease_instance(). A launch on an instance another running driver has
     leased refuses, starting nothing. The started Mod Organizer is added as
     an owner, so the lease lasts until it has exited and this process has
-    called teardown() or ended. The returned `instanceLease` is {instance,
-    token, mo2Owner}, or None when the shortcut starts something else or the
-    lock tool is not beside the harness. (Added 2026-12-04; verified offline
-    only, with stand-in processes.)
+    called teardown() or ended. If a driver leased the instance first, it
+    remains responsible for release after restoring any edits. The returned
+    `instanceLease` is {instance, token, mo2Owner}, or None when the shortcut
+    starts something else or the lock tool is not beside the harness.
+    (One live lease check on 2026-12-04, before the new ownership checks.)
 
     Refuses, starting nothing, while any ModOrganizer.exe is running, another
     instance's included. MO2 2.5.2 keeps one machine-wide single-process key:
@@ -716,15 +869,21 @@ def launch(shortcut=None, watch=None):
     another instance's MO2 open. The wrong-instance launch itself was not
     provoked.)"""
     with _op("launch") as op:
+        if _session.get("game"):
+            raise HarnessError("finish teardown of the recorded game before another launch")
         lnk = shortcut or os.environ.get("DEVBENCH_LAUNCH")
         if not lnk:
             raise HarnessError("no launch shortcut: pass one or set DEVBENCH_LAUNCH")
         op.run.input("shortcut", lnk)     # opaque id: the store never carries the path itself
         target = (_shortcut_target(lnk).get("target") or "")
         is_mo2 = os.path.basename(target.replace("\\", "/")).lower() == "modorganizer.exe"
+        if expected_instance is not None and (not is_mo2 or not os.path.samefile(
+                os.path.dirname(target), expected_instance)):
+            raise HarnessError("shortcut does not target the selected instance")
+        enclosing_lease = is_mo2 and _driver_holds(os.path.dirname(target))
         lease = lease_instance(os.path.dirname(target)) if is_mo2 else None
         try:
-            made = _start_outside_job(lnk)
+            made = _start_outside_job(lnk, target)
             busy = made.get("busy")
             if busy:
                 if isinstance(busy, str):
@@ -741,18 +900,26 @@ def launch(shortcut=None, watch=None):
                 raise HarnessError(f"the started process {pid} exited at once or cannot be inspected; check "
                                    "whether an MO2 is already running for this instance")
             if job:
-                _terminate(pid)
+                made_identity = _process_identity(pid)
+                if not made_identity or made_identity["exe"].casefold() != os.path.basename(target).casefold():
+                    raise HarnessError(f"started pid {pid} no longer matches the shortcut, refusing termination")
+                _process_identity(pid, terminate=made_identity)
                 raise HarnessError(f"the started process {pid} is inside a job object, where MO2 cannot "
                                    "start the game, so it was stopped; run the driver from a Terminal tab")
         except BaseException:
-            if lease:
-                release_instance(lease)   # nothing of ours is running on the instance
+            if lease and not enclosing_lease:
+                release_instance(lease)
             raise
         if lease:
             try:
                 lease["mo2Owner"] = bool(_lock_tool().lease_add_owner(lease["instance"], lease["token"], pid))
             except Exception:
                 lease["mo2Owner"] = False
+        if is_mo2:
+            _session.clear()
+            _session.update(lease=None if enclosing_lease else lease, launcher=_process_identity(pid))
+            if not _session["launcher"] or _session["launcher"]["exe"].casefold() != "modorganizer.exe":
+                raise HarnessError(f"cannot verify launched Mod Organizer pid {pid}")
         w = dict(launch_window(watch), pid=pid, instanceLease=lease)
         if "error" in w:
             op.run.note(w["error"])
@@ -763,64 +930,55 @@ def launch(shortcut=None, watch=None):
 
 
 def _game_pids(exe_name):
-    out = subprocess.run(["tasklist", "/FO", "CSV", "/FI",
-                          f"IMAGENAME eq {exe_name}"],
-                         capture_output=True, text=True).stdout
-    return [ln.split('","')[1] for ln in out.splitlines()
-            if ln.startswith('"') and exe_name.lower() in ln.lower()]
+    return [str(pid) for pid in _pids_of(exe_name)]
 
 
 def _terminate(pid):
-    subprocess.run(["cmd", "/c", "wmic", "process", "where",
-                    f"processid={pid}", "call", "terminate"],
-                   capture_output=True)
+    _bounded_run(["cmd", "/c", "wmic", "process", "where", f"processid={pid}", "call", "terminate"])
 
 
 def teardown(exe_name=None, limit=120, clean_wait=30):
-    """Stop the game: `qqq`, wait up to `clean_wait` s for it to exit by
-    itself, then WMI terminate whatever is still listed and POLL until gone.
-    `exe_name` defaults to the selected runtime's game (game_exe()).
-    Returns {exited: True, forced, seconds, instanceLeases}; `forced` says
-    whether a process had to be terminated, and `instanceLeases` what became of
-    each instance lease this process owned (see release_instance(); added
-    2026-12-04, verified offline only).
-
-    DevBench 1.16.1 hung in DLL teardown after `qqq` (window closed, process
-    still listed), and taskkill /F and Stop-Process -Force did NOT remove it;
-    `wmic ... call terminate` does, taking ~10 s to unwind — do not conclude it
-    is unkillable after one attempt. 1.19.0 stopped tearing the server down at
-    DLL detach (upstream #88), and on 1.22.0 `qqq` exited by itself in under
-    4 s on every launch measured (2026-09-28); `forced` records which
-    happened. Windows-only. (Terminate path verified 2026-08-31 on 1.16.1.)"""
-    # Not a `with`: teardown has several return paths and wrapping the body would
-    # re-indent a function whose exact sequence is load-bearing, so the run is
-    # opened and closed by hand on each of them instead.
-    exe_name = exe_name or game_exe()
-    op = _op("teardown")
-    op.__enter__()
-    op.run.stage("quit", "asking the game to quit, then terminating")
-    t0 = time.time()
-    try:
-        post("console", {"action": "exec", "command": "qqq"}, timeout=15)
-    except Exception:
-        pass
-    while _game_pids(exe_name) and time.time() - t0 < clean_wait:
-        time.sleep(2)
-    left = _game_pids(exe_name)
-    for pid in left:
-        _terminate(pid)
-    while time.time() - t0 < clean_wait + limit:
-        if not _game_pids(exe_name):
-            op.run.note(f"exited after {time.time() - t0:0.0f}s, "
-                        f"{'forced' if left else 'clean'}").tally(ok=1)
-            op.__exit__(None, None, None)
-            return {"exited": True, "forced": bool(left), "seconds": round(time.time() - t0, 1),
-                    "instanceLeases": release_instance()}
-        op.alive(f"{exe_name} still listed after {time.time() - t0:0.0f}s")
-        time.sleep(5)
-    err = HarnessError(f"{exe_name} still listed after {limit}s past termination")
-    op.__exit__(HarnessError, err, None)
-    raise err
+    """Stop only the game bound by launch + readiness, or attach_game(pid).
+    Send qqq after rechecking health. Force only the same process, then verify
+    exit before releasing this launch's lease. Identity uncertainty raises."""
+    with _op("teardown") as op:
+        op.run.stage("quit", "checking game identity before shutdown")
+        if not _session or (exe_name and exe_name.casefold() != game_exe().casefold()):
+            raise HarnessError("no matching owned game, use launch or explicitly authorize attach_game(pid)")
+        start = time.monotonic()
+        forced = False
+        game = _session.get("game")
+        if not game or _game_live(game):
+            try:
+                game = _bind_endpoint(health())
+            except (OSError, ValueError) as e:
+                raise HarnessError(f"cannot verify DevBench before shutdown: {e}") from e
+            # The server may go away before it replies. Process exit is the postcondition.
+            try:
+                post("console", {"action": "exec", "command": "qqq"}, timeout=15)
+            except (OSError, ValueError) as e:
+                op.run.note(f"quit reply lost: {e}")
+            deadline = start + clean_wait
+            while _game_live(game):
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    break
+                time.sleep(min(2, left))
+            if _game_live(game):
+                forced = _process_identity(game["pid"], terminate=game) is not None
+                deadline = time.monotonic() + limit
+                while _game_live(game):
+                    left = deadline - time.monotonic()
+                    if left <= 0:
+                        raise HarnessError(f"owned game pid {game['pid']} still running after termination")
+                    op.alive(f"waiting for pid {game['pid']} to exit")
+                    time.sleep(min(2, left))
+        lease = _session.get("lease")
+        releases = release_instance(lease) if lease else []
+        _session.clear()
+        op.run.note(f"pid {game['pid']} exited").tally(ok=1)
+        return {"exited": True, "forced": forced, "pid": game["pid"],
+                "seconds": round(time.monotonic() - start, 1), "instanceLeases": releases}
 
 
 # ------------------------------------------------------------- headless VR --
@@ -902,7 +1060,7 @@ def steamvr_stop(limit=45, force=True):
     if not before:
         return {"wasRunning": False, "forced": [], "seconds": 0.0}
     t0 = time.time()
-    subprocess.run(["taskkill", "/IM", "vrmonitor.exe"], capture_output=True, text=True)   # WM_CLOSE, not /F
+    _bounded_run(["taskkill", "/IM", "vrmonitor.exe"])   # WM_CLOSE, not /F
     while time.time() - t0 < limit and steamvr_running():
         time.sleep(2)
     forced = []
@@ -1927,31 +2085,89 @@ def restore_loadorder(instance, profile, reference_profile):
 
 # --------------------------------------------------------------- game state --
 
-def scene():
-    return post("inspect", {"kind": "scene"})
+def _reply_ok(r):
+    return (isinstance(r, dict) and not failed(r) and "_httpError" not in r
+            and "_transport" not in r and not r.get("error") and r.get("ok") is not False
+            and r.get("rejected") is not True)
+
+
+def scene(timeout=12):
+    return post("inspect", {"kind": "scene"}, timeout=timeout)
+
+
+def _main_menu(r):
+    return any(isinstance(m, dict) and m.get("name") == "Main Menu"
+               for m in (r.get("blockedBy") or []))
+
+
+def _read_cell(timeout=12):
+    """Return a loaded cell or a confirmed menu. Unknown readings cannot authorize travel."""
+    r = scene(timeout=timeout)
+    if not _reply_ok(r):
+        raise HarnessError(f"scene unreadable: {r}")
+    cell = r.get("cell")
+    if cell is None:
+        if r.get("playerLoaded") is True:
+            raise HarnessError("scene claims a loaded player without a cell")
+        if _main_menu(r):
+            return None
+        menus = post("menu", {"action": "list"}, timeout=timeout)
+        if _reply_ok(menus) and (_main_menu(menus) or (
+                isinstance(menus.get("openMenus"), list) and "Main Menu" in menus["openMenus"])):
+            return None
+        raise HarnessError(f"neither a loaded cell nor the main menu was confirmed: {menus}")
+    if (not isinstance(cell, dict) or not isinstance(cell.get("formId"), str)
+            or not re.fullmatch(r"(?:0x)?[0-9a-f]{1,8}", cell["formId"], re.I)
+            or not int(cell["formId"], 16) or _main_menu(r)):
+        raise HarnessError(f"unknown or contradictory cell identity: {cell}")
+    return cell
+
+
+def _cell_name(cell):
+    name = cell.get("editorId")
+    if not isinstance(name, str) or not name.strip():
+        raise HarnessError(f"loaded cell has no EditorID: {cell}")
+    return name
+
+
+def require_main_menu():
+    cell = _read_cell()
+    if cell is not None:
+        raise HarnessError(f"a game is ALREADY loaded (cell {cell}), refusing a fresh start")
+    return True
 
 
 def loaded():
-    """The loaded cell's editorId, or None at the main menu."""
-    return (scene().get("cell") or {}).get("editorId")
+    """The cell's EditorID or None at the main menu. Unreadable or unnamed raises."""
+    cell = _read_cell()
+    return _cell_name(cell) if cell is not None else None
+
+
+def _wait_cell(limit, poll, target=None):
+    with _op("wait_loaded") as op:
+        op.run.stage("cell-load", "waiting for a cell to finish loading")
+        deadline = time.monotonic() + limit
+        last = None
+        while (left := deadline - time.monotonic()) > 0:
+            _check_game_alive()
+            try:
+                cell = _read_cell(timeout=min(12, left / 2))
+                last = _cell_name(cell) if cell else None
+            except HarnessError as e:
+                last = str(e)
+            else:
+                if cell and (target is None or last.casefold() == target.casefold()):
+                    op.run.note(f"loaded {last}").tally(ok=1)
+                    return cell
+            op.alive(f"waiting for {target or 'a cell'}, last read: {last}")
+            time.sleep(max(0, min(poll, deadline - time.monotonic())))
+        op.run.tally(inconclusive=1).note(f"no match within {limit}s: {last}")
+        return None
 
 
 def wait_loaded(limit=420, poll=5):
-    with _op("wait_loaded") as op:
-        op.run.stage("cell-load", "waiting for a cell to finish loading")
-        t0 = time.time()
-        while time.time() - t0 < limit:
-            c = loaded()
-            if c:
-                op.run.note(f"loaded after {time.time() - t0:0.0f}s").tally(ok=1)
-                return c
-            op.alive(f"no cell yet; {time.time() - t0:0.0f}s elapsed; "
-                     "the game reports no internal load progress")
-            time.sleep(poll)
-        # Historically this returned None rather than raising, and it still does: an
-        # inconclusive wait is recorded as inconclusive, not promoted to a failure.
-        op.run.tally(inconclusive=1).note(f"no cell loaded within {limit}s")
-        return None
+    cell = _wait_cell(limit, poll)
+    return _cell_name(cell) if cell else None
 
 
 def clear_modals(n=6):
@@ -1961,16 +2177,21 @@ def clear_modals(n=6):
     cleared the message box, and each probe read as a clean negative
     (measured 2026-09-01). The clock is the only proof — see unpause()."""
     for _ in range(n):
-        m = post("menu", {"action": "list"})
+        m = post("menu", {"action": "list"}, timeout=12)
+        if (not _reply_ok(m) or not isinstance(m.get("openMenus"), list)
+                or _main_menu(m) or "Main Menu" in m["openMenus"]):
+            raise HarnessError(f"cannot confirm in-game menus: {m}")
         if m.get("messageBoxOpen"):
-            post("menu", {"action": "accept", "index": 0})
+            if not _reply_ok(post("menu", {"action": "accept", "index": 0}, timeout=12)):
+                raise HarnessError("message box acceptance failed")
             time.sleep(1.5)
             continue
         stuck = [x for x in (m.get("openMenus") or []) if x not in BENIGN_MENUS]
         if not stuck:
             return True
         for name in stuck:
-            post("menu", {"action": "close", "name": name})
+            if not _reply_ok(post("menu", {"action": "close", "name": name}, timeout=12)):
+                raise HarnessError(f"menu close failed: {name}")
         time.sleep(1.5)
     return False
 
@@ -2015,7 +2236,7 @@ def assert_running():
 def player_dead():
     """True/False, or None when the call itself failed."""
     v = ret("Actor", "IsDead", PLAYER)
-    return None if failed(v) else bool(v)
+    return v if isinstance(v, bool) else None
 
 
 def assert_alive(where=""):
@@ -2023,7 +2244,10 @@ def assert_alive(where=""):
     converting a fresh-game arm into a save-load arm — the one confound the
     fresh-game rule exists to avoid. Abort the run instead of measuring on.
     (Verified 2026-09-01.)"""
-    if player_dead():
+    dead = player_dead()
+    if dead is None:
+        raise HarnessError(f"could not verify survival at {where or 'checkpoint'}")
+    if dead:
         _fail(f"player is DEAD at {where or 'checkpoint'}: the game will "
               "auto-load a save; every arm after this would be a save-load arm "
               "reported as fresh-game. Re-run from a fresh launch.", "player-dead")
@@ -2101,44 +2325,54 @@ def god_mode(log=None, note=""):
 
 # -------------------------------------------------------- new game & travel --
 
-def new_game_at_cell(cell_editor_id, settle=12):
-    """A NEW GAME from the main menu via `coc` — not a save load. A save bakes
-    actor positions and package anchors and no runtime reset undoes it
-    (measured across reload, cell reload, recycleactor, resetai). Refuses when
-    a game is already loaded. (Verified 2026-09-01.)"""
-    if loaded():
-        raise HarnessError(
-            f"a game is ALREADY loaded (cell {loaded()}) — refusing to 'coc' into "
-            "it. Every arm needs its own fresh game from the main menu.")
-    post("console", {"action": "exec", "command": f"coc {cell_editor_id}"})
-    c = wait_loaded()
-    if not c:
-        raise HarnessError("coc never produced a loaded cell — refusing to "
-                           "measure a main-menu game")
+def _travel_command(command):
+    if _session:
+        _bind_endpoint(health())
+    r = post("console", {"action": "exec", "command": command}, timeout=15)
+    if (not _reply_ok(r) or r.get("completed") is False
+            or not (r.get("queued") is True or r.get("completed") is True)):
+        raise HarnessError(f"no acknowledgement for {command!r}: {r}")
+
+
+def _require_cell(expected=None):
+    cell = _read_cell()
+    if not cell or (expected and (cell["formId"] != expected["formId"]
+                                  or _cell_name(cell).casefold() != _cell_name(expected).casefold())):
+        raise HarnessError(f"cell changed: expected {expected or 'a loaded cell'}, got {cell}")
+    return cell
+
+
+def _settled_destination(command, target, settle, limit, poll):
+    _travel_command(command)
+    cell = _wait_cell(limit, poll, target)
+    if not cell:
+        raise HarnessError(f"{command} never produced the intended cell")
     time.sleep(settle)
-    clear_modals(6)
-    return c
+    _require_cell(cell)
+    if not clear_modals(6):
+        raise HarnessError("menus still blocking the destination")
+    assert_alive(command)
+    return _require_cell(cell)
+
+
+def new_game_at_cell(cell_editor_id, settle=12, *, limit=420):
+    """Start from a confirmed menu and recheck the requested cell after settling."""
+    require_main_menu()
+    return _cell_name(_settled_destination(f"coc {cell_editor_id}", cell_editor_id, settle, limit, 5))
 
 
 def new_game_at_ref(form_id, settle=12):
-    """A NEW GAME from the main menu via `player.moveto <persistent ref>`.
-    THE SAME COMMAND is an ordinary teleport in a loaded game — two completely
-    different meanings — so this asserts the main menu rather than trusting
-    the name. (Command verified from the main menu 2026-08-31.)"""
-    if loaded():
-        raise HarnessError(
-            f"a game is ALREADY loaded (cell {loaded()}) — player.moveto here is "
-            "a teleport, not a new game. Use goto_cell, or tear down first.")
-    post("console", {"action": "exec", "command": f"player.moveto {form_id}"})
-    c = wait_loaded()
-    if not c:
-        raise HarnessError("player.moveto never produced a loaded cell")
-    time.sleep(settle)
-    clear_modals(6)
-    return c
+    """A fresh game must land in the requested persistent reference's parent cell."""
+    require_main_menu()
+    cell = _settled_destination(f"player.moveto {form_id}", None, settle, 420, 5)
+    ref = ret("ObjectReference", "GetParentCell", form_id)
+    parent = ref if isinstance(ref, str) else _formid_of(ref)
+    if not parent or str(parent).casefold() != str(cell["formId"]).casefold():
+        raise HarnessError(f"cannot confirm destination of {form_id}: parent={parent}, landed={cell}")
+    return _cell_name(_require_cell(cell))
 
 
-def move_within_cell(x, y, z, tol_xy=120.0, tol_z=300.0, storey_tol=200.0):
+def move_within_cell(x, y, z, tol_xy=120.0, tol_z=300.0, storey_tol=200.0, *, expected_cell=None):
     """Teleport the player to (x,y,z) in the CURRENT cell, atomically, with the
     postcondition asserted: position within tolerance, SAME cell, not falling,
     not dead. For any other cell use goto_cell — a real transition.
@@ -2165,16 +2399,20 @@ def move_within_cell(x, y, z, tol_xy=120.0, tol_z=300.0, storey_tol=200.0):
     bounds the litter. A cached reusable marker was rejected: SetPosition on a
     reference whose cell has unloaded silently does nothing, so reuse would
     reintroduce a silent no-op path."""
-    before = (scene().get("cell") or {}).get("formId")
+    before = _require_cell(expected_cell)["formId"]
+    if _session:
+        _bind_endpoint(health())
     m = marker(x, y, z)
-    exec_console(f"player.moveto {m}", settle=2.5)
-    clear_modals(4)
+    _travel_command(f"player.moveto {m}")
+    time.sleep(2.5)
+    if not clear_modals(4):
+        raise HarnessError("menus still blocking the landing")
     time.sleep(1.5)
     p = pos(PLAYER)
     falling, zs = player_falling()
     assert_alive("move_within_cell")
-    after = (scene().get("cell") or {}).get("formId")
-    if (not p or falling or after != before
+    after = _require_cell(expected_cell)["formId"]
+    if (not p or falling is not False or after != before
             or dist2(p, (x, y, z)) > tol_xy or abs(p[2] - z) > tol_z):
         # Name the failure the caller can act on. A landing a storey or more
         # from the requested z is not a tolerance miss: the coordinate was AT
@@ -2203,32 +2441,14 @@ def goto_cell(cell_editor_id, x, y, z, tol_xy=120.0, tol_z=300.0, tries=3):
     converts a fresh-game arm into a save-load arm. Nothing in-band reports
     it; a human watching the screen caught it. This function is the fix.
     (Measured 2026-09-01.)"""
-    for _ in range(tries):
-        if loaded() != cell_editor_id:
-            exec_console(f"coc {cell_editor_id}", settle=3)
-            t0 = time.time()
-            while time.time() - t0 < 120:
-                if loaded() == cell_editor_id:
-                    break
-                time.sleep(3)
-            time.sleep(6)
-            clear_modals(6)
-        for axis, v in (("x", x), ("y", y), ("z", z)):
-            exec_console(f"player.setpos {axis} {v}", settle=0.9)
-        time.sleep(1.5)
-        clear_modals(4)
-        falling, zs = player_falling()
-        assert_alive("goto_cell")
-        p = pos(PLAYER)
-        if (p and not falling and dist2(p, (x, y, z)) <= tol_xy
-                and abs(p[2] - z) <= tol_z):
-            return p
-        # Do not press on: a falling player unloads the cell the actors are
-        # in, and everything downstream then reads "actor not loaded".
-        exec_console(f"coc {cell_editor_id}", settle=8)
-        clear_modals(6)
-    _fail(f"could not place player at {(x, y, z)} in {cell_editor_id} "
-          f"after {tries} tries (last pos={p} falling={falling})", "goto-cell")
+    # Keep the tries argument for existing drivers. Never replay a mutation
+    # whose result is unknown, or coc into the cell already loaded.
+    if tries < 1:
+        raise HarnessError("travel needs at least one attempt")
+    cell = _require_cell()
+    if _cell_name(cell).casefold() != cell_editor_id.casefold():
+        cell = _settled_destination(f"coc {cell_editor_id}", cell_editor_id, 6, 120, 3)
+    return move_within_cell(x, y, z, tol_xy, tol_z, expected_cell=cell)
 
 
 def read_at_load(cell, refs, schedule=(0, 1, 2, 4, 8), limit=180):
@@ -2254,17 +2474,13 @@ def read_at_load(cell, refs, schedule=(0, 1, 2, 4, 8), limit=180):
     if not isinstance(refs, dict):
         refs = {f"{lid}:{pl}": (lid, pl) for lid, pl in refs}
     cur = loaded()
-    if cur == cell:
+    if cur is not None and cur.casefold() == cell.casefold():
         raise HarnessError(f"{cell} is already loaded — a coc into the loaded cell hangs the "
                            "main thread on its loading screen (2026-09-02); tear down and relaunch")
     fresh = cur is None
-    post("console", {"action": "exec", "command": f"coc {cell}"})
-    t0 = time.time()
-    while time.time() - t0 < limit and loaded() != cell:
-        time.sleep(0.5)
-    if loaded() != cell:
-        raise HarnessError(f"coc {cell} never produced that cell (loaded={loaded()}) — "
-                           "refusing to read a cell that did not load")
+    _travel_command(f"coc {cell}")
+    if not _wait_cell(limit, 0.5, cell):
+        raise HarnessError(f"coc {cell} never produced that cell")
     t_loaded = time.time()
     fids = runtime_formids(refs)
     rows = []
@@ -2631,7 +2847,9 @@ def _load_index():
     each list indexed independently (verified 2026-09-02); plain strings are
     tolerated in case another DevBench version returns those. Both lists are
     EMPTY at the main menu — nothing loaded, not an empty order."""
-    m = post("inspect", {"kind": "mods"})
+    m = post("inspect", {"kind": "mods"}, timeout=15)
+    if not _reply_ok(m):
+        raise HarnessError(f"could not read loaded plugins: {m}")
 
     def _rows(v):
         return [{"name": e, "index": i} if isinstance(e, str)
@@ -3784,8 +4002,10 @@ def _new_crash_logs():
 
 
 def _pids_of(exe_name):
-    out = subprocess.run(["tasklist", "/FO", "CSV", "/FI", f"IMAGENAME eq {exe_name}"],
-                         capture_output=True, text=True).stdout
+    r = _bounded_run(["tasklist", "/FO", "CSV", "/FI", f"IMAGENAME eq {exe_name}"], timeout=10)
+    if r.returncode or not r.stdout.strip():
+        raise HarnessError(f"cannot list processes named {exe_name}")
+    out = r.stdout
     return [int(ln.split('","')[1]) for ln in out.splitlines()
             if ln.startswith('"') and exe_name.lower() in ln.lower()]
 
@@ -3864,6 +4084,17 @@ def game_window(exe_name=None):
     `exe_name` defaults to the selected runtime's game here and in the two helpers below."""
     exe_name = exe_name or game_exe()
     for pid in _pids_of(exe_name):
+        if _session:
+            game = _process_identity(pid)
+            if not game or game["exe"].casefold() != game_exe().casefold():
+                continue
+            if _session.get("game"):
+                if game != _session["game"]:
+                    continue
+            elif _session.get("launcher") and _descendant(game, _session["launcher"]):
+                _session["game"] = game
+            else:
+                continue
         vis = [(h, t) for h, v, t in _windows_of(pid) if v]
         if vis:
             return pid, vis[0][0], vis[0][1]
@@ -3887,20 +4118,22 @@ def minimize_game(exe_name=None, limit=180, poll=0.5):
     the game window changed its viewport (skyrim-autopilot protocol findings). Needs bAlwaysActive=1,
     or the engine pauses in the background. Returns the read-back state with `seconds` to the window."""
     exe_name = exe_name or game_exe()
-    t0 = time.time()
+    t0 = time.monotonic()
     w = None
-    while time.time() - t0 < limit:
+    while time.monotonic() - t0 < limit:
+        _check_game_alive()
         w = game_window(exe_name)
         if w:
             break
         time.sleep(poll)
     if not w:
         raise HarnessError(f"no visible {exe_name} window after {limit}s: nothing to minimize")
-    seen = round(time.time() - t0, 1)
+    seen = round(time.monotonic() - t0, 1)
+    _check_game_alive()
     posted = bool(_user32().ShowWindowAsync(w[1], SW_MINIMIZE))
-    t1 = time.time()
+    t1 = time.monotonic()
     st = window_state(exe_name)
-    while time.time() - t1 < 10 and not st.get("iconic"):
+    while time.monotonic() - t1 < 10 and not st.get("iconic"):
         time.sleep(poll)
         st = window_state(exe_name)
     st.update(seconds=seen, posted=posted)
