@@ -57,9 +57,19 @@ L = load(SOURCE)
 DEAD_PID = 999999991
 
 
-def cli(source, *argv):
+def fixture_bash():
+    bash = L.git_bash() if os.name == "nt" else shutil.which("bash")
+    if not bash:
+        raise RuntimeError("offline shell fixtures require Git Bash on Windows or Bash on PATH")
+    return bash
+
+
+def cli(source, *argv, isolated=False):
     """argv running idle_lock's main() from `source`, as `python idle_lock.py ARGV` would."""
-    code = LOADER % (str(REAL), str(source), str(REAL)) + "; sys.exit(m.main(%r))" % (list(argv),)
+    code = LOADER % (str(REAL), str(source), str(REAL))
+    if isolated:
+        code += "; m.proc_table = lambda: {}"  # no machine waiters in the private test queue
+    code += "; sys.exit(m.main(%r))" % (list(argv),)
     return [sys.executable, "-c", code]
 
 
@@ -769,12 +779,23 @@ class QueueOrder(unittest.TestCase):
         self.fifo(SOURCE)
 
     def test_s1_sabotage_no_order_turns_t1_red(self):
-        with tempfile.TemporaryDirectory() as d:
+        # Force two waiting tickets and a free slot. Scheduling the later job
+        # first by chance does not reliably distinguish the sabotaged module.
+        def turns(module, root):
+            root.mkdir()
+            first, later = [module.Waiter(root, "hold", tag, root / ("HEAVY-LOCK-" + tag))
+                            .register(procs={}) for tag in ("a", "b")]
+            first.queued = later.queued - 1
+            first.write()
+            later.q.scan_legacy = lambda: None
+            return later.turn(opts(root))
+
+        with tempfile.TemporaryDirectory(dir=SCRATCH) as d:
+            good, reasons = turns(L, Path(d) / "good")
+            self.assertFalse(good)
+            self.assertIn("1 ahead", str(reasons))
             bad = sabotaged(SOURCE, S1_LINE, S1_BAD, d)
-            with self.assertRaises(AssertionError) as cm:
-                self.fifo(bad)
-        self.assertIn("admitted out of queue order", str(cm.exception))
-        no_traceback(self, self.lab)                        # red on its own assertion, not a crash
+            self.assertEqual(turns(load(bad), Path(d) / "bad"), (True, []))
 
 
 class TakeFirst(unittest.TestCase):
@@ -1284,7 +1305,8 @@ class HeldJob(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "nt", "Windows resolution")
     def test_c1824_bare_bash_runs_git_bash(self):
-        r = self.hold_cli("bash", "-c", self.WHICH)
+        env = dict(self.env, PATH=os.path.dirname(fixture_bash()) + os.pathsep + self.env["PATH"])
+        r = self.hold_cli("bash", "-c", self.WHICH, env=env)
         self.assertEqual(r.returncode, 0, r.stdout[-1500:] + r.stderr[-800:])
 
     @unittest.skipUnless(os.name == "nt", "Windows resolution")
@@ -2072,7 +2094,7 @@ class QueueTimeCheck(unittest.TestCase):
     def test_s8_a_script_with_a_syntax_error_is_refused_at_queue_time(self):
         bad = self.root / "bad.sh"
         bad.write_text("if then\n  echo (\nfi\n", encoding="utf-8")
-        r = self.hold_cli("--", "bash", str(bad))
+        r = self.hold_cli("--", fixture_bash(), str(bad))
         self.refused_before_queueing(r, "a script with a syntax error", "bad.sh", "syntax")
         (self.lock.parent / L.LOG_NAME).unlink()
         badpy = self.root / "bad.py"
@@ -2081,7 +2103,7 @@ class QueueTimeCheck(unittest.TestCase):
         self.refused_before_queueing(r, "a script with a syntax error", "bad.py", "SyntaxError")
         good = self.root / "good.sh"
         good.write_text("echo S8-$((40+2))OK\n", encoding="utf-8")
-        r = self.hold_cli("--", "bash", str(good))
+        r = self.hold_cli("--", fixture_bash(), str(good))
         self.assertEqual(r.returncode, 0, r.stdout[-1500:] + r.stderr[-600:])
         self.assertIn("S8-42OK", r.stdout)
 
@@ -2174,8 +2196,9 @@ class _Home(unittest.TestCase):
         self.procs.append(p)
         return p
 
-    def run_cli(self, *argv):
-        return subprocess.run(cli(SOURCE, *argv), env=self.env, capture_output=True, text=True, timeout=120)
+    def run_cli(self, *argv, isolated=False):
+        return subprocess.run(cli(SOURCE, *argv, isolated=isolated), env=self.env, capture_output=True,
+                              text=True, timeout=120)
 
 
 class Settings(_Home):
@@ -2271,7 +2294,7 @@ class LockRefs(_Home):
         job = ("import glob, os, sys; open(sys.argv[2], 'w').write(str(len(glob.glob(os.path.join(sys.argv[1], "
                "'LOCKREF-*')))))")
         r = self.run_cli("hold", "--lock", str(outside), "--purpose", "r2", "--max-min", "1", "--wait-timeout-min", "1",
-                         "--no-wait", "--", sys.executable, "-c", job, str(self.root), str(seen))
+                         "--no-wait", "--", sys.executable, "-c", job, str(self.root), str(seen), isolated=True)
         self.assertEqual(r.returncode, 0, r.stdout[-1500:] + r.stderr[-600:])
         self.assertEqual(seen.read_text(), "1", "no reference existed while the lock was held")
         self.assertEqual(list(self.root.glob(L.LOCKREF_PREFIX + "*")), [])

@@ -1063,9 +1063,6 @@ sys.path.insert(0, scripts)
 os.environ["DBH_RUNLOG_DIR"] = store
 import runlog
 
-def both():
-    return os.path.exists(pidfile) and {"parent", "child"} <= {l.split()[0] for l in open(pidfile).read().splitlines() if l.strip()}
-
 if mode == "raise":
     real_wait = subprocess.Popen.wait
     state = {"raised": False}
@@ -1073,13 +1070,12 @@ if mode == "raise":
         if timeout is not None and not state["raised"]:
             state["raised"] = True
             t = time.perf_counter()
-            while time.perf_counter() - t < 10 and not both():
-                time.sleep(0.05)
-            # Give the test's PidHolder (which reads the pid file every 20 ms) time to take a handle on the child
-            # before the tree is stopped. Without this pause the raise could follow the child's line within one
-            # poll, and the "held by their own handles" check then failed although the tree was stopped correctly
-            # (seen 2026-12-04, once in five runs, with the raise at 0.30 s where the other runs had 0.44-0.57 s).
-            time.sleep(0.25)
+            # PIDs appearing in the file can precede the observer taking
+            # their handles. Wait for its acknowledgement before injecting.
+            while not os.path.exists(pidfile + ".observed"):
+                if time.perf_counter() - t >= 12:
+                    raise TimeoutError("observer never acquired both handles")
+                time.sleep(0.02)
             raise RuntimeError("injected failure inside the bounded wait")
         return real_wait(self, timeout)
     subprocess.Popen.wait = wait
@@ -1115,14 +1111,13 @@ def deadline_review_checks(store: Path):
             Path(evidence).mkdir(parents=True, exist_ok=True)
             (Path(evidence) / name).write_text(line + "\n", encoding="utf-8")
 
-    def wait_both(pidfile, limit):
-        t = time.perf_counter()
-        while time.perf_counter() - t < limit:
-            p = read_pids(pidfile)
-            if "parent" in p and "child" in p:
-                return p
-            time.sleep(0.05)
-        return read_pids(pidfile)
+    def wait_both(holder, limit):
+        deadline = time.monotonic() + limit
+        while time.monotonic() < deadline:
+            if all(name in holder.held and not holder.held[name].why for name in ("parent", "child")):
+                return True
+            time.sleep(0.02)
+        return False
 
     if os.name == "nt":
         # F1a: the controller is killed by its PID mid-run; the tree must not survive it
@@ -1133,7 +1128,8 @@ def deadline_review_checks(store: Path):
         t0, m0 = time.perf_counter(), time.monotonic()
         ctl = subprocess.Popen([sys.executable, str(controller), scripts, "kill", str(pidfile), str(spawner),
                                 str(cstore), str(budget), "0"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        pids = wait_both(pidfile, budget)
+        wait_both(holder, budget)
+        pids = read_pids(pidfile)
         killed_at, killed_wall = time.perf_counter() - t0, time.time()
         ctl.kill()                                       # the controller, through the Popen we launched
         ctl.wait(timeout=30)
@@ -1156,6 +1152,8 @@ def deadline_review_checks(store: Path):
         ctl = subprocess.Popen([sys.executable, str(controller), scripts, "raise", str(pidfile), str(spawner),
                                 str(cstore), str(budget), str(linger)], stdout=subprocess.PIPE,
                                stderr=subprocess.STDOUT, text=True)
+        if wait_both(holder, 10):
+            Path(str(pidfile) + ".observed").touch()
         first = ctl.stdout.readline()
         raised_at, raised_wall = time.perf_counter() - t0, time.time()
         pids = read_pids(pidfile)
