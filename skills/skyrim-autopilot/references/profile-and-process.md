@@ -20,13 +20,16 @@ plugin and transitive enabled dependents, then `assert_arm` in the loaded game.
 
 MO2 can re-sort files at launch/exit. Compare both semantic changes and ordering, then rerun the
 preflight. Do not assume a different order is harmless or corruption without inspecting it.
-`select_profile(..., restore=True)` restores its backup; `restore_loadorder` uses the explicit
-reference profile. Verify final file hashes/state against the run's startup snapshot.
+`select_profile(..., restore=True)` checks its original backup before restoring.
+`restore_loadorder` uses the explicit reference profile. Verify final file hashes against the
+run's startup snapshot. Resolve stale backups using the
+[profile recovery procedure](../../devbench-in-game-testing/references/harness-operations.md#preflight-and-profile-helpers).
 
 ## Launch and progress
 
 Resolve the configured MO2 shortcut: its target is typically ModOrganizer and arguments select
-`moshortcut://:<ExecutableName>`. Use `db.launch(shortcut)` and `db.wait_ready(limit=...)`.
+`moshortcut://:<ExecutableName>`. Use `db.launch(shortcut, expected_instance=instance)`
+then `db.wait_ready(limit=...)` in the same driver.
 `launch()` resolves the shortcut itself and creates its target through WMI (`Win32_Process.Create`),
 so MO2 is not inside the driver's job object, then checks that with `IsProcessInJob`; it returns
 the window read-back plus the started `pid` (MO2's, not the game's).
@@ -49,7 +52,9 @@ the game's window size as a way to activate it. Test OBS progress separately fro
 ## Teardown
 
 Track resources at acquisition, with enough process identity to avoid unrelated applications or
-PID reuse. Request game exit with a bounded console call when endpoint identity still matches,
+PID reuse. Use `db.teardown()` from the launching driver. A separate driver needs explicit
+authority and `db.attach_game(pid)` with an independently verified game PID. Request normal
+exit only while endpoint identity still matches,
 then poll owned process state. Use the harness's established owned-process close path; any forced
 termination must target the verified owned PID. Windows shutdown may take time after a process
 has logically exited. A process-name search is discovery, not termination authority.

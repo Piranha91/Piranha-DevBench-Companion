@@ -11,7 +11,8 @@ and what a session may do to it, each time.
 
 | For | Requirement |
 |---|---|
-| Everything | Windows; Python 3 (standard library only; the offline tests were run on CPython 3.15.2) |
+| Everything | Windows and Python 3. Offline validation used CPython 3.15.2 and its standard library. |
+| Full offline tests | Git for Windows with Git Bash. Put `git` on PATH or install in its default folder. The shell fixtures locate Git Bash directly and separately exercise refusal of the Windows WSL launcher. |
 | Driving a game | Skyrim Special Edition with SKSE, run through Mod Organizer 2, with [DevBench](https://github.com/alandtse/devbench) installed in the instance. A scratch test instance, not the one you play on |
 | Recording | OBS Studio with its websocket server enabled, and ffmpeg |
 
@@ -57,7 +58,7 @@ links.
 python tools/run_offline_tests.py --skills <skills folder>
 ```
 
-With no `--skills` it tests the checkout. It needs no game and takes about 12 minutes; what it covers and
+With no `--skills` it tests the checkout. It needs no game and takes about 15 minutes. What it covers and
 what it leaves untouched are in [SUPPORT.md](SUPPORT.md). Add `--forbid-path <folder>` to fail the run
 if anything under that folder is opened.
 
@@ -96,12 +97,18 @@ harness reports an old name instead of reading it. The table is in the same refe
 ## 4. First live use
 
 The offline tests do not show that the harness drives your game. Before relying on it, run the live
-self-test on a scratch instance, with the game at the main menu:
+self-test on an authorized scratch instance at the main menu. Identify the actual game PID
+independently from the launcher and confirm it belongs to the approved instance.
 
 ```
-python selftest.py --skip-danger
+python selftest.py --game-pid <game PID> --skip-danger
 ```
 
-It starts a new game, so nothing from an existing session survives. Read the skill
+This starts a new game. Add `--teardown` only with authority to stop that game. The driver checks
+the PID, process creation time, executable and runtime before shutdown. Use `--offline-only` for
+fixture checks without a game. The [one-launch example](../skills/devbench-in-game-testing/references/unattended-driver.md#one-launch-example)
+shows how to coordinate profile selection, a launch and cleanup from the same process.
+
+Read the skill
 `skyrim-autopilot` before launching the game from a script, and
 [FOLLOW-UP.md](FOLLOW-UP.md) for the validation this repository still owes.

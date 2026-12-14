@@ -33,11 +33,19 @@ rewrites its in-memory state. Read back edits after each change and check the re
 order for missing masters; use a record-level tool for that where the project has one.
 Use the harness's `select_profile`, `set_arm`, `arm_closure` and restoration helpers.
 Disabling a plugin also requires disabling its enabled dependent-master closure.
+Record the startup SHA-256 and check each returned `backup_sha256`. Preserve unresolved
+backups and follow [recovery instructions](../devbench-in-game-testing/references/harness-operations.md#preflight-and-profile-helpers)
+before a new run. Never substitute the hash of a leftover backup for the startup record.
 
 ### Launch and establish readiness
 
-Launch through the configured MO2/SKSE shortcut, using the existing harness. Track game PID
-separately from driver PID and confirm endpoint identity, executable and VR mode.
+Use `launch(shortcut, expected_instance=instance)` for the approved MO2/SKSE shortcut.
+The returned PID is Mod Organizer's. In the same driver, `wait_ready()` and `health_check()`
+bind the game to the launch by process ancestry, creation time and runtime. If an intermediate
+loader has exited, the harness may refuse that link. Use `attach_game(pid)` only for an
+independently identified, explicitly authorized game. See the
+[one-launch example](../devbench-in-game-testing/references/unattended-driver.md#one-launch-example).
+
 **`launch()` starts MO2 outside the caller's job object.** From a Claude Code shell, a launch that
 stays in the shell's job ends on MO2's "Cannot launch program" dialog with `ERROR_ACCESS_DENIED`:
 MO2 spawns the game with `CREATE_BREAKAWAY_FROM_JOB` and the job forbids it. That error is not
@@ -53,7 +61,8 @@ name, so one game launch happens at a time: see
 [the machine lock](../devbench-in-game-testing/references/machine-lock.md). `launch()` also leases
 the Mod Organizer instance its shortcut starts and refuses when another running driver holds it;
 the result's `instanceLease` says what was taken, and `teardown()` gives up the driver's share. The
-lease is cooperative and, as of 2026-12-04, verified offline only: it does not replace checking
+lease was checked around one real MO2 launch on 2026-12-04. Racing launches remain
+unverified. As a cooperative guard, it does not replace checking
 which Mod Organizer is running.
 **Launches run minimized by default.** `launch()` minimizes the game window as soon as it exists
 (`ShowWindowAsync(SW_MINIMIZE)`, which hands the foreground back to the window below) and returns
@@ -112,6 +121,9 @@ game/MO2/OBS resources, restore changed profile/configuration state, then verify
 One failed cleanup action or log write must not prevent remaining cleanup actions. Record each
 failure and actual overrun. Do not hide failure under an overall successful outcome.
 
+Call `teardown()` in the owning driver. It rechecks the endpoint before quitting and
+checks the same process handle before forced termination. If it refuses, report the
+remaining processes and continue other safe cleanup. Keep the original startup hashes.
 Identify ownership by recorded launch/attachment identity; executable-name matching or a PID
 that merely appeared during the run does not by itself authorize termination. Request normal
 exit first, use bounded waits and owned-PID termination only as required, then verify absence.

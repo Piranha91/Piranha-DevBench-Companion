@@ -197,7 +197,10 @@ Papyrus, camera or capture contracts; include successful void/false/zero replies
 Run these checks once after the final relevant change; another review is not a reason to repeat them.
 
 Live harness validation is separate from offline tests. `selftest.py --offline-only` uses no game;
-the live modes consume launches and require the current task's authority. A fake passing suite
+live game checks require `--game-pid PID` for an independently approved game. Add
+`--teardown` only if authorized to quit it. For a new installation, the
+[one-launch example](references/unattended-driver.md#one-launch-example) exercises
+selection, binding, positive control, clock checks and cleanup. Its validation is offline. A fake passing suite
 does not prove capture, readiness or an engine hypothesis. Reproduce suspected DevBench defects
 on an authorized minimal profile before assigning cause; until then, leave attribution unresolved.
 

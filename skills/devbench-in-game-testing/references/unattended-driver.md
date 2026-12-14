@@ -15,10 +15,42 @@ completed was built the other way: it inherited from a driver that had already r
 launch was a short smoke run. Every one of its failed launches was a guard refusing with a
 diagnosis; none was a crash.
 
+## One-launch example
+
+[`smoke_driver.py`](../scripts/smoke_driver.py) is a starting point for a fresh installation.
+It exercises a flat SE game, one named cell, one known-present plugin and an advancing game
+clock. It runs once and records startup, launch, health, world and cleanup details in a new
+output directory. It restores the selected profile. MO2 may rewrite profile files or the
+overwrite folder, so use a prepared **disposable portable instance** and snapshot those
+files separately. Choose a plugin specific to the intended profile as the positive control.
+There is no save, planned capture or OBS recording. A failed assertion may request a
+diagnostic frame.
+
+Run only with approval for this specific instance, profile, launch, new game and shutdown.
+From the installed skill's `scripts` directory, substitute the approved paths and values.
+The lock's parent folder must exist. The output directory must be new.
+
+```text
+python idle_lock.py hold --lock "<run folder>/GAME-LOCK-smoke" --purpose "one authorized smoke" --max-min 25 --wait-timeout-min 30 --min-free-gb 8 -- python smoke_driver.py --execute --instance "<portable instance>" --shortcut "<SKSE shortcut.lnk>" --profile "<scratch profile>" --cell "<cell EditorID>" --plugin "<control plugin>" --out "<new output folder>"
+```
+
+The driver checks the inherited slot, reserves five minutes of a cooperative twenty-minute
+budget for cleanup, and refuses to take over an existing session. Inspect `smoke.jsonl`
+and the hold's output even on failure. If ancestry cannot be proved, inspect the remaining
+processes before considering an [explicit attachment](harness-operations.md#readiness-and-state).
+For interrupted restoration, preserve the startup SHA-256 and follow the
+[recovery procedure](harness-operations.md#preflight-and-profile-helpers).
+
+[The driver tests](../scripts/test_smoke_driver.py) exercise the real harness with temporary
+profiles, fixture replies and simulated application boundaries. As of 2026-12-13 this
+driver still needs an authorized live smoke run. Add the camera, recording and evidence
+checks your task calls for before relying on it for a measurement.
+
 ## The rules
 
-**1. Start from a driver that has completed against the real game, and inherit from it.**
-Subclass it; write only what is new for this station (which references to find, what to place,
+**1. Prefer a driver that has completed against the real game.** If none exists for this
+installation, start with the example above and validate it on the selected configuration.
+When a proven driver exists, subclass it and write only what is new for this station (which references to find, what to place,
 the schedule loop). Inherit unchanged: the launch and identity checks, the protection guard, the
 response-unwrapping call helper (`ret()`), show/create with their settles, the landing and aim checks, the
 capture with its holds, the recording, and the cleanup chain. A settle or an `Enable` that looks
