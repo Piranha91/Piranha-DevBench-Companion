@@ -62,22 +62,31 @@ either remove it or set it the same in all arms:
 | Question | Take | With |
 |---|---|---|
 | Is the cap met, and how badly is it missed | frame-time median and 95th or 99th percentile, over a window | DevBench `inspect kind=draws`; a frame-capture tool |
-| What does it cost when the cap is met | GPU time per frame; failing that GPU utilisation and power over a window | a shader mod's profiler through `inspect kind=profiler`; GPU busy time from a frame-capture tool; the GPU vendor's sampler |
+| What does it cost when the cap is met | GPU utilisation and power over a window; GPU busy time where a tool reports it | the GPU vendor's sampler; a frame-capture tool |
 | Is it CPU or GPU bound | frame time against GPU busy time; or lower the render size and see whether frame time moves | frame-capture tool; a second arm |
 | Where does the time go | per-pass GPU and CPU time, median of twenty or more snapshots | a shader mod's profiler |
 
 Report frame times, and say how any "1% low" was computed: tools use three definitions that give
 different numbers from the same data. GPU utilisation is the share of a sampling period in which
 anything ran on the GPU, not a share of its capacity; treat "utilisation times frame period" as
-an approximation and prefer a measured GPU time. (Published.) A frame-capture tool such as
-PresentMon has not been run through this harness: unverified here, flat or VR.
+an approximation. (Published.) Check that an instrument moves on a change known to be real
+before relying on it: Open Shaders 2.26.0's profiler total stayed flat through a switch that
+utilisation, power and its own per-pass timers all showed. A mod's own cost figures need the
+same check: CSX 3.21.0's per-feature timers read near zero for two features whose on/off cost
+was among the largest, and its on/off comparison needs frame timing that one VR route did not
+supply. (Measured.) A frame-capture tool such
+as PresentMon has not been run through this harness: unverified here, flat or VR.
 
 ### 5. Make the arms equivalent
 
 - Render size and upscaler first; read the actual render-target size from the game.
+- Match arms by the size read back, never by a setting's number: the same key is numbered
+  differently in two shader mods. (Measured.)
 - Dynamic resolution off. Any setting that needs a restart gets a launch per arm: apply, save,
-  relaunch, read back.
-- Equal feature lists are not equal tuning. Say which was done.
+  relaunch, read back. A run-time switch stands in for a relaunch only where it round-trips:
+  a size readback, and a return to the starting state. (Measured.)
+- Equal feature lists are not equal tuning. Say which was done. A cost ranking does not carry
+  from one mod to another: screen each one. (Measured.)
 - One arm's generated files must not reach the next: Mod Organizer's overwrite folder outranks
   every mod.
 
@@ -85,7 +94,9 @@ PresentMon has not been run through this harness: unverified here, flat or VR.
 
 A reply of `ok` or `queued` is not evidence. Use the strongest available and report which:
 state readback, a before / before / off / on-again picture set scored on static regions, or the
-mod's own log. A feature the scene cannot show stays "readback only". A booted game does not
+mod's own log. A readback of "on again" is not restoration: measure the untouched state again
+and compare a picture with the one taken before. A feature the scene cannot show stays
+"readback only". A booted game does not
 show that a mod is active: read `inspect kind=registrants` or its log. The rule and its
 thresholds are in [protocol findings](references/protocol-findings.md#verify-every-switch).
 
@@ -93,6 +104,10 @@ thresholds are in [protocol findings](references/protocol-findings.md#verify-eve
 
 - Run one arm twice with nothing changed, within a launch and across two. A difference inside
   that spread is not a finding. (Measured.)
+- Compare switches within one launch, and measure the untouched state again every few switches.
+  Identical launches have differed by more than any single feature, so an arm that needs its own
+  launch needs repeat launches. Record the untouched state of every launch, and repeat the
+  largest findings in a second launch before reporting them. (Measured.)
 - Discard the first launch after any change to which shaders load; it may be compiling.
 - Several windows per arm; report the range. Interleave arm order when a run is long enough for
   heat or background work to drift. (Practice: no source was found that states a number of
@@ -102,7 +117,8 @@ thresholds are in [protocol findings](references/protocol-findings.md#verify-eve
 
 ### 8. Report
 
-State: game edition and runtime version, DevBench version, the mods that differ; cell, pose,
+State: game edition and runtime version, DevBench version, the mods that differ with the version
+and build of each (a finding holds for the version it was measured on); cell, pose,
 hour, weather, AI state; display size, render size, upscaler; the rate in effect and what paced
 it; the instrument for each number; the noise floor; how each switch was verified; and what was
 not verified. Keep measured, published and practice apart.
