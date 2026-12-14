@@ -35,9 +35,10 @@ different questions and one run does not answer both.
 ### 2. Hold the scene fixed
 
 - Enter by a fresh `coc` to a named cell or marker, never a save, and set the pose explicitly.
-- Set the hour and weather by console and stop the clock: `set gamehour to N`, `fw <formID>`,
-  `set timescale to 1`. Forced weather is temporary and comes back after travel; set it again
-  after any move. (Commands: published. Applying them per arm: practice.)
+- Set the hour and weather by console and slow the clock with `set gamehour to N`, `fw <formID>`,
+  `set timescale to 1`. This is real time. Record the initial timescale and restore it afterwards.
+  Check that `gameHour` advances, record drift across each pair and reapply weather after travel.
+  Define how much drift the comparison can tolerate in advance. (Practice.)
 - Turn AI off with `tai`, nothing selected, for a rendering comparison. It is a toggle: log it
   and set it back. Add an AI-on arm when the figure is meant to describe play.
 - Do not sample with the console or a menu open, or under `tfc 1`: the world is frozen and the
@@ -102,6 +103,14 @@ thresholds are in [protocol findings](references/protocol-findings.md#verify-eve
 
 ### 7. Measure the noise before the difference
 
+- Before sampling, specify the number and duration of windows, warm-up, order of arms,
+  number of independent launches and smallest effect worth reporting. For a switch within
+  a launch, pair A and B in that launch and vary which comes first across launches. For a
+  restart-only change, pair equivalent A and B launches and repeat those pairs. (Practice.)
+- Summarize each arm's windows with the same statistic, then report the paired differences
+  and their spread. More windows in one launch cannot estimate variation across launches.
+  Call the result inconclusive when the paired differences disagree in direction or the
+  effect cannot be distinguished from baseline drift at the declared scale. (Practice.)
 - Run one arm twice with nothing changed, within a launch and across two. A difference inside
   that spread is not a finding. (Measured.)
 - Compare switches within one launch, and measure the untouched state again every few switches.
