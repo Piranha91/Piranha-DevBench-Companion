@@ -90,8 +90,10 @@ class HarnessError(RuntimeError):
 
 # ------------------------------------------------------------------ run log --
 #
-# On by default since 2026-12-04, and never required. Every helper below that
-# WAITS on the game, drives an external process, or can take minutes opens a run
+# 2026-12-13: offline tests cover process identity, adapter faults, restoration,
+# travel and evidence checks. No live revalidation of these changes.
+#
+# On by default since 2026-12-04. Launch, wait_ready, wait_loaded and teardown each open a run
 # on a run-logging adapter, so a driver that has gone quiet for four minutes can
 # still say what it is waiting for and how long it has waited. The adapter is
 # runlog.py beside this file. DBH_RUNLOG_PY names another one (any Python file
@@ -157,17 +159,43 @@ def runlog_status():
     "why"}. `source` is "bundled" (runlog.py beside this file),
     "DBH_RUNLOG_PY", or None when logging was turned off. `why` is the reason
     logging is off, or None when an adapter is loaded. Read at import; an
-    adapter is never required."""
+    adapter is never required. last_error records the latest failed call."""
     return dict(_runlog_state)
 
 
-class _NullRun:
-    """The shape of a Run, doing nothing. Lets every call site stay unconditional."""
+class _SafeRun:
+    """No adapter failure may interrupt a chain or hide the driver's exception."""
 
-    run_id = None
+    def __init__(self, adapter, *args, **kwargs):
+        self._target = None
+        self.run_id = None
+        if adapter is not None:
+            try:
+                self._target = adapter.Run(*args, **kwargs)
+                self.run_id = getattr(self._target, "run_id", None)
+            except Exception as e:
+                self._error("Run", e)
 
-    def __getattr__(self, _name):
-        return lambda *a, **k: self
+    def _error(self, method, exc):
+        _runlog_state["last_error"] = f"{method}: {type(exc).__name__}"
+
+    def _call(self, method, *args, **kwargs):
+        if self._target is not None:
+            try:
+                getattr(self._target, method)(*args, **kwargs)
+            except Exception as e:
+                self._error(method, e)
+        return self
+
+    def __getattr__(self, name):
+        return lambda *a, **kw: self._call(name, *a, **kw)
+
+    def __enter__(self):
+        return self._call("__enter__")
+
+    def __exit__(self, *args):
+        self._call("__exit__", *args)
+        return False
 
 
 class _op:
@@ -176,16 +204,11 @@ class _op:
 
     def __init__(self, name, stage_source="external-opaque", **kw):
         self.name, self.stage_source, self.kw = name, stage_source, kw
-        self.run = _NullRun()
         self._last_liveness = 0.0
 
     def __enter__(self):
-        if _RUNLOG is not None:
-            try:
-                self.run = _RUNLOG.Run("dbharness." + self.name,
-                                       stage_source=self.stage_source, **self.kw)
-            except Exception:
-                self.run = _NullRun()
+        self.run = _SafeRun(_RUNLOG, "dbharness." + self.name,
+                            stage_source=self.stage_source, **self.kw)
         return self
 
     def alive(self, note=None, every=15.0):
@@ -196,23 +219,15 @@ class _op:
         if now - self._last_liveness < every:
             return
         self._last_liveness = now
-        try:
-            self.run.liveness(note)
-        except Exception:
-            pass
+        self.run.liveness(note)
 
     def __exit__(self, exc_type, exc, tb):
-        try:
-            if exc_type is None:
-                self.run.complete()
-            elif exc_type is HarnessError:
-                # A failed postcondition is a REFUSAL, not a crash: the harness said
-                # no on purpose, and history should not read it as a fault.
-                self.run.refuse(str(exc))
-            else:
-                self.run.fail("%s: %s" % (exc_type.__name__, exc))
-        except Exception:
-            pass
+        if exc_type is None:
+            self.run.complete()
+        elif issubclass(exc_type, HarnessError):
+            self.run.refuse(str(exc))
+        else:
+            self.run.fail("%s: %s" % (exc_type.__name__, exc))
         return False        # never swallow the caller's exception
 
 

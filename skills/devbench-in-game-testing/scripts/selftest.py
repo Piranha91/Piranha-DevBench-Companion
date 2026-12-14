@@ -46,24 +46,8 @@ import dbharness as db  # noqa: E402
 _RUNLOG = db._RUNLOG
 
 
-class _NullRun:
-    def __getattr__(self, _name):
-        return lambda *a, **k: self
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *a):
-        return False
-
-
 def _run(op, **kw):
-    if _RUNLOG is None:
-        return _NullRun()
-    try:
-        return _RUNLOG.Run(op, **kw)
-    except Exception:
-        return _NullRun()
+    return db._SafeRun(_RUNLOG, op, **kw)
 
 
 GUARD_BASE = "0x0010107B"   # vanilla guard NPC base: measured 18 u self-drift

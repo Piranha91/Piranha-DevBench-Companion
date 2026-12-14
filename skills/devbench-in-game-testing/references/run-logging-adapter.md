@@ -32,6 +32,10 @@ was turned off; `why` is the reason logging is off:
 
 An adapter that cannot be loaded does not stop the harness. Check `runlog_status()` at the
 start of a run whose timing record matters, and refuse there if it is required.
+An exception during construction, a chained method or an outcome leaves the operation
+running. Check `runlog_status().get("last_error")` after an operation for the method and
+exception type of the most recent adapter fault. The import-time `loaded` flag alone cannot
+establish that a record reached the store.
 
 ## The interface
 
