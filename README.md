@@ -2,12 +2,13 @@
 
 Third-party AI skills and automation helpers for Skyrim testing with DevBench and Mod Organizer 2.
 
-**Status: live-validated on one configuration.** The skills and their harness are here and install without a houseCARL or SkyWright checkout. Their offline tests pass from a standalone copy. On 2026-12-04 this repository's harness launched, drove, recorded and restored a game on one configuration: Skyrim Special Edition 1.7.104, DevBench 1.36.0, Mod Organizer 2.5.2 and OBS 32.1.1 on Windows 11. The instance lease and default run logging were added later that day and have had one live launch, not a full rerun. Other game builds, Skyrim VR and other OBS versions are unverified. See [docs/SUPPORT.md](docs/SUPPORT.md) for what was verified on which versions, and [docs/FOLLOW-UP.md](docs/FOLLOW-UP.md) for the work still owed.
+**Status as of 2026-12-13.** On 2026-12-04 the harness launched, drove, recorded and restored Skyrim Special Edition 1.7.104 with DevBench 1.36.0, Mod Organizer 2.5.2 and OBS 32.1.1 on Windows 11. One later launch exercised the instance lease and default logger. On 2026-12-07 Skyrim VR 1.4.15 with DevBench 1.39.0 ran headlessly. Real headset use remains unverified. The new session safeguards and example driver have offline coverage only. See the [dated support record](docs/SUPPORT.md) and [open work](docs/FOLLOW-UP.md).
 
 ## Getting started
 
 - **Install:** [docs/INSTALL.md](docs/INSTALL.md). As a Claude Code plugin loaded in place (`claude --plugin-dir <this repository>`), or copied into a skills folder (`python tools/install.py --dest <skills folder>`).
-- **Check:** `python tools/run_offline_tests.py` needs no game and takes about 12 minutes, nearly all of it the machine lock's queue tests.
+- Run `python tools/run_offline_tests.py` with Git for Windows installed. Allow about 15 minutes, mostly for queue tests. No game is needed.
+- For a first authorized experiment, read the [one-launch example](skills/devbench-in-game-testing/references/unattended-driver.md#one-launch-example) and its limits.
 - **Configure:** [configuration](skills/devbench-in-game-testing/references/configuration.md). Nothing is needed to import the harness; recording needs a machine file kept outside the repository.
 - **Requires:** Windows, Python 3, and for live use Skyrim Special Edition with SKSE, Mod Organizer 2 and [DevBench](https://github.com/alandtse/devbench); OBS Studio and ffmpeg for recording.
 
@@ -84,7 +85,7 @@ The collection installs independently. The earlier package's requirement to unpa
 1. **Done (2026-12-03).** Compare the packaged skills with their current sources and identify the required scripts, references, examples, tests, and dependencies.
 2. **Done (2026-12-03).** Transfer the reusable collection with source provenance and attribution. Replace checkout-specific paths and private project references with supported configuration and public documentation.
 3. **Done (2026-12-03).** Establish a standalone installation route and run the offline tests from a standalone copy with houseCARL and SkyWright unavailable.
-4. **Open.** Live operation was validated on one configuration on 2026-12-04 ([docs/SUPPORT.md](docs/SUPPORT.md)). Consumers are moving over, the machine lock and run log brought in on 2026-12-04 have not yet replaced the copies in use, and the source copies are not yet retired. The steps are in [docs/FOLLOW-UP.md](docs/FOLLOW-UP.md).
+4. **In progress.** The local machine switched to the shared lock and bundled run log on 2026-12-04. Consumer migration and retirement of the source copies remain open. See [the migration checklist](docs/FOLLOW-UP.md).
 
 Specialist tests and their interpretations remain with the project that owns the question. Personal instance policies and actual run evidence remain outside this public source tree.
 

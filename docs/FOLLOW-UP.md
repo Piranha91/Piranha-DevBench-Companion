@@ -10,6 +10,19 @@ the fork's. They are the same code apart from the changes listed in
 [MIGRATION-INVENTORY.md](MIGRATION-INVENTORY.md). A fix made to one must be made to the other until
 the fork's copy is removed in part C.
 
+## Validation after the 2026-12-13 safeguards
+
+- [ ] With explicit approval for a disposable configuration, run the
+      [one-launch example](../skills/devbench-in-game-testing/references/unattended-driver.md#one-launch-example)
+      normally and through an interruption. Check that the SKSE loader is observable in the
+      process chain, the menu and travel acknowledgements match the installed version, and all
+      edited files and owned processes are accounted for. Record refusals separately.
+- [ ] Exercise OBS websocket ownership and restoration during an authorized capture. Inspect
+      the verified transitions and skipped marks against the actual file.
+- [ ] Recheck approved consumers before rollout. Live game self-tests now take
+      `--game-pid PID`. Calling `teardown()` from another process requires a separately
+      authorized attachment. OBS remains with its launching process.
+
 ## A. Live validation of this repository's harness
 
 **Done 2026-12-04 on one configuration**; the results are in [SUPPORT.md](SUPPORT.md).
@@ -240,36 +253,21 @@ Do this last, after parts A and B, in one change so the fork's guards pass.
 - [ ] Run `skills/devbench-screenshots/evals/eval_set.json`; it has never been run.
 - [ ] Decide whether to publish through a Claude Code marketplace. Only loading with `--plugin-dir` and
       copying with `tools/install.py` were exercised.
-- [ ] The harness leaves a few files unclosed in its profile and config readers (Python prints
-      `ResourceWarning` under the tests). Harmless today; inherited.
-- [ ] Game-exit checks for `goto_cell` and `wait_ready` are consolidated in
-      [the transferred follow-up](#dead-game-waits) below.
+- [x] Close the harness's profile and configuration readers (2026-12-13).
+- [x] Add game-exit checks to boot and cell waits. See [waits](#dead-game-waits).
 - [ ] The render-thread crash at `SkyrimSE.exe+154BC2B` in the self-test's cross-cell arm has now
       been seen twice on DevBench 1.36.0 and is unexplained (in-game skill's protocol findings).
       Deciding whether it is the game, the load order or DevBench needs runs designed for that.
-- [ ] One lock-tool test depends on how the suite itself was started. When the offline suite runs
-      inside a hold whose `--lock` was given as a relative path, `test_idle_lock`'s R2 (a hold
-      leaves its reference only while it holds) times out at 120 s: its inner hold reads the
-      machine's real process list, cannot resolve the outer hold's lock path from the suite's
-      scratch working directory, registers the outer hold as an old-code waiter in its own
-      temporary queue and waits behind it. With an absolute `--lock` the suite passes, and the
-      test passes alone either way (measured 2026-12-07, three failing runs and their cause read
-      from the inner hold's own queue files). Decide whether the scan should ignore a hold it
-      cannot place, or the test should hide the process list.
-- [ ] A sabotage arm in the lock tool's tests is a coin that sometimes lands the wrong way.
-      `test_idle_lock`'s S1 removes the queue's ordering and expects first-in-first-out to break;
-      the unordered queue admitted in order in 2 of 13 repeats of that test alone (one of them on
-      the last commit, unchanged) and in 2 of 5 full runs (2026-12-07), which fails the arm with
-      "AssertionError not raised". Make the arm force the out-of-order admission instead of
-      waiting for it.
-- [ ] The run log's handle-timing check, softened on 2026-12-04, failed once more in five full
-      runs on 2026-12-07, in the run that shared the machine with a game launch.
-- [ ] Two sessions that share one MO2 instance. `launch()` refuses while a Mod Organizer is already
-      running, and since 2026-12-04 it also leases the instance, so a second driver's `launch()`
-      refuses for as long as the first one's Mod Organizer runs or its process has not torn down.
-      Still open: the lease is cooperative, so a tool that starts that instance's Mod Organizer
-      without asking is not stopped; the profile-editing helpers do not consult it; and it has not
-      been exercised around a real Mod Organizer.
+- [x] Isolate R2's process inventory. A relative outer lock and real queued jobs could both
+      appear as earlier waiters in the test's scratch queue (2026-12-07 and 2026-12-13).
+      Legacy discovery still has separate tests. Production queue rules are unchanged.
+- [x] Use two ordered waiting tickets for the S1 sabotage check. Previously the unordered
+      queue sometimes admitted in order by chance. The positive integration run remains.
+- [x] Resolve Git Bash explicitly for shell tests. Exercise bare-name resolution and refusal
+      of a WSL launcher separately.
+- [x] Replace the run-log test's fixed delay with acknowledgement of both held process handles.
+- [ ] Exercise racing real MO2 drivers and a driver exiting during a session. The cooperative
+      lease was checked once on 2026-12-04. The new profile write guards have offline coverage.
 
 ## Follow-ups transferred on 2026-12-05
 
@@ -363,11 +361,10 @@ indexed in the local handoff; the public requirements below stand on their own.
 
 <a id="dead-game-waits"></a>
 
-- [ ] **End waits after game exit.** Consolidate `wait_ready` waiting its full 420 seconds after
-      exit with `goto_cell` waiting three cell-load timeouts (8.6 minutes on December 4).
-      Use the harness's process check, stop promptly with a stated game-exit result, and preserve
-      normal timeouts for a game that is still alive. A successful teardown after a crash is not
-      proof that the preceding run succeeded. Verify both wait paths with known-answer controls.
+- [x] **End waits after recorded game exit.** Boot and travel waits check the recorded
+      process identity before each poll. A living process retains a monotonic timeout.
+      Travel no longer retries the mutation after timing out. Offline checks cover recorded
+      exit and a persistent wrong cell. The live crash itself remains unexplained.
 
 <a id="nested-hold-cleanup"></a>
 

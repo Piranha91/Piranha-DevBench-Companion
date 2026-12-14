@@ -9,7 +9,35 @@
    here, at the dates given. They are the reason the procedures say what they say. They are not a
    validation of this repository's copy.
 
-## Offline tests (verified 2026-12-04)
+## Offline tests (2026-12-13)
+
+The new safeguards have **offline coverage only**. The live observations below used earlier
+code. The current [smoke driver](../skills/devbench-in-game-testing/scripts/smoke_driver.py)
+needs separate authorization and validation before use for measurements.
+
+| Area | What the fixtures exercise |
+|---|---|
+| Game ownership | Parent chain, missing loader, explicit PID, endpoint change, PID reuse, exit during waits and single-process shutdown. A disposable Python child exercises Windows handle checks. |
+| OBS | Existing and competing processes, local websocket ownership, active streams, unowned recordings, owned stop and close. No OBS application was run. |
+| State and evidence | Busy and unnamed scenes, rejected travel, wrong or changed cell, unreadable survival and landing, missing frame counts, ambiguous or closely spaced video marks. |
+| Recovery | Startup hashes, interrupted profile edits, damaged backups, explicit recovery, a competing lease and a driver's lease held through restoration. |
+| Driver and diagnostics | Successful orchestration, refusal before launch, missing version or positive control, failure during cleanup and failing optional adapter calls. |
+
+On 2026-12-13, a fresh install on Windows 11 with CPython 3.15.2 passed
+`tools/run_offline_tests.py`. Of **244 unit tests, 237 passed and 7 skipped**. Six skips
+need retired lock-tool copies and one needs a caller's own queue script. **All 40 offline
+self-checks passed.** The file guard reported zero opens under the source skills,
+houseCARL, SkyWright and SkySteward. The hold took 11.34 minutes and peaked at 708 MB.
+Some process-tree fixtures still emit Python resource warnings.
+
+The standalone checks use a scratch working directory. Profile fixtures simulate an idle
+process inventory. The queue tests resolve Git Bash for shell fixtures and independently
+exercise the WSL refusal. R2 uses an isolated inventory, with legacy discovery covered
+separately. S1 checks the decision for two ordered tickets on a free lane. A separate
+integration check still runs the full queue. The run-log controller waits for acknowledgement
+of both process handles before injecting a failure.
+
+### Earlier offline results (2026-12-04 and 2026-12-07)
 
 `python tools/run_offline_tests.py` on Windows 11 with CPython 3.15.2:
 
@@ -32,7 +60,7 @@
   passed. One clean run does not show the race is gone.
 
 **2026-12-07, with the VR runtime selector and the headless-session calls added: no full run was
-clean.** There are 216 unit tests now; the 13 new ones (`test_vr_runtime.py`) and every test that
+clean.** There were 216 unit tests then; the 13 new ones (`test_vr_runtime.py`) and every test that
 loads the harness passed in all five runs, and `selftest.py --offline-only` passed 40 of 40 in the
 four runs made with no game running. Each run failed one or two tests of the lock tool or the run
 log, neither of which was changed:
@@ -48,8 +76,7 @@ log, neither of which was changed:
 
 A full run took 7.4 to 9.9 minutes and peaked near 700 MB.
 
-Not covered offline: anything that needs a running game, a real MO2 instance, OBS, or ffmpeg. The
-offline selftest reads the machine's process list (to decide the five checks above) and one unit test
+Offline tests cannot validate a running game, a real MO2 instance, OBS or ffmpeg. One unit test
 starts and stops a hidden `powershell Start-Sleep` through WMI. The lock tool's and the run log's
 tests read the process list, start short-lived `python` and `bash` children and stop them, and one
 allocates about 600 MB for a few seconds. The run log's store and the lock's shared folder are
@@ -215,16 +242,18 @@ of its prebuilt cache inside its own mod folder during these launches.
 
 ## Known limitations
 
-- **Live validation covers one configuration**, as above: three game launches on one day, one of
-  which ended in a game crash that is recorded but not explained.
-- **A dead game is noticed slowly in one place.** After that crash `goto_cell` waited through three
-  full cell-load timeouts, 8.6 minutes, before failing; see [FOLLOW-UP.md](FOLLOW-UP.md).
+- **Live coverage is version-specific.** Flat-game and headless VR observations are recorded
+  separately. One flat-game launch crashed during cross-cell travel. The cause remains open.
+- **A driver can only follow an observable process chain.** If a loader exits before the
+  first observation, verify the game independently before any approved attachment. A wait
+  can end early on a recorded process exit. Before identification, the deadline still applies.
+- **OBS control is local to one driver.** The current ownership check uses the process handle
+  and a local IPv4 TCP connection. Recovery after driver exit is manual.
 - **A launch needs every Mod Organizer closed**, including one that belongs to another instance.
   `launch()` refuses otherwise; see the autopilot skill's protocol findings.
-- **The instance lease is cooperative and unproven live.** It keeps two drivers that both use
-  `launch()`, or both ask the lock tool, off one instance. A tool that starts that instance's Mod
-  Organizer without asking is not stopped, the profile-editing helpers do not consult it, and a
-  driver made of several short processes holds it only through the Mod Organizer it started.
+- **The instance lease is cooperative.** The 2026-12-04 check covered one live lease.
+  Other programs can bypass the lease. The new per-edit guards, racing launches and a
+  driver dying while MO2 runs still need live validation.
 - **The machine lock orders only the sessions that call it**, and only those that call the same
   copy's queue: every copy of `idle_lock.py` from this collection shares one per-user folder, but an
   older copy kept elsewhere with its own queue folder is a separate queue until it is replaced.
