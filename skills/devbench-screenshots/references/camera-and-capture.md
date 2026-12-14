@@ -226,9 +226,11 @@ tuning thresholds around it, and the frames are plainer for a person to read.
   the head, a quiver), measured from the camera; `far` nearer than the nearest background pixel in
   frame (usually the floor at the frame's bottom edge: camera height over the floor divided by
   `tan(vfov/2)`). Record both and the geometry they rest on.
-- Colour: one the measurement never keys on. Mid grey (128,128,128) has no hue, so a hue or
-  saturation key cannot match it at any threshold. A saturated colour (magenta) suits a key on
-  "differs from the backdrop" only when no subject or marker uses it.
+- Choose a colour outside the scoring mask. Mid grey (128,128,128) is a starting point for
+  hue or saturation keys. Lighting and tonemapping can shift the rendered channels. Run the
+  **actual scoring mask** on the empty reference in the same crop, record the false-positive
+  area and reject the setup if it exceeds the trial's declared tolerance. Use a saturated
+  backdrop only when it is distinct from every subject and marker.
 - Take the empty-subject reference frame under the same fog, so a presence or difference check
   compares like with like, and record the share of that frame within a few levels of its own median
   colour as the backdrop's own check. Check against the median, not the value set: the cell's lighting
